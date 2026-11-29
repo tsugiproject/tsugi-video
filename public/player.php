@@ -47,10 +47,80 @@ if ($defaultLanguage === null && $tracks !== []) {
     $defaultLanguage = $tracks[0]['language'];
 }
 
+// Titles are stored as "Name (16:16)". The suffix is a label, not the measured length.
+$videoName = trim((string) $job['title']);
+if (preg_match('/\s*\((?:\d+:)?\d+:\d{2}\)\s*$/', $videoName, $match) === 1) {
+    $videoName = trim(substr($videoName, 0, -strlen($match[0])));
+}
+if ($videoName === '') {
+    $videoName = trim((string) $job['original_name']);
+}
+$durationSeconds = $job['duration'] === null ? null : max(0, (int) round((float) $job['duration']));
+
+$pagePath = ($embed ? '/embed/' : '/watch/') . (
+    $keyedCollection !== ''
+        ? rawurlencode($keyedCollection) . '/' . rawurlencode($keyedKey)
+        : $id
+);
+
+$videoObject = [
+    '@context' => 'https://schema.org',
+    '@type' => 'VideoObject',
+    'name' => $videoName,
+];
+$description = job_description($job);
+if ($description !== null) {
+    $videoObject['description'] = $description;
+}
+if ($durationSeconds !== null) {
+    $hours = intdiv($durationSeconds, 3600);
+    $minutes = intdiv($durationSeconds % 3600, 60);
+    $seconds = $durationSeconds % 60;
+    $duration = 'PT';
+    if ($hours > 0) {
+        $duration .= $hours . 'H';
+    }
+    if ($minutes > 0 || $hours > 0) {
+        $duration .= $minutes . 'M';
+    }
+    $duration .= $seconds . 'S';
+    $videoObject['duration'] = $duration;
+}
+if ($defaultLanguage !== null) {
+    $videoObject['inLanguage'] = $defaultLanguage;
+}
+$videoObject['embedUrl'] = public_url($pagePath);
+$videoObject['contentUrl'] = public_url(media_public_path($id) . '/index.m3u8');
+// Job id is the SHA-256 of the original file. schema.org calls that sha256.
+$videoObject['sha256'] = $id;
+$captionObjects = [];
+foreach ($tracks as $track) {
+    $captionObjects[] = [
+        '@type' => 'MediaObject',
+        'name' => $track['label'],
+        'encodingFormat' => 'text/vtt',
+        'inLanguage' => $track['language'],
+        'contentUrl' => public_url(media_public_path($id) . '/' . $track['file']),
+    ];
+}
+if (count($captionObjects) === 1) {
+    $videoObject['caption'] = $captionObjects[0];
+} elseif ($captionObjects !== []) {
+    $videoObject['caption'] = $captionObjects;
+}
+
+$jsonLd = json_encode(
+    $videoObject,
+    JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE
+);
+// Hash of this one block. script-src stays closed to other inline scripts.
+$jsonLdHash = is_string($jsonLd) ? base64_encode(hash('sha256', $jsonLd, true)) : '';
+
 header('Referrer-Policy: no-referrer');
 // frame-ancestors * lets other sites embed /embed/{id}. Scripts and media stay on this host.
 // worker-src blob: is the hls.js demuxer worker. Inline handlers are not allowed.
-header("Content-Security-Policy: default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self'; media-src 'self' blob:; connect-src 'self'; img-src 'self' data:; frame-ancestors *;");
+$scriptSrc = "'self'" . ($jsonLdHash !== '' ? " 'sha256-$jsonLdHash'" : '');
+header("Content-Security-Policy: default-src 'self'; script-src $scriptSrc; worker-src 'self' blob:; style-src 'self'; media-src 'self' blob:; connect-src 'self'; img-src 'self' data:; frame-ancestors *;");
 ?>
 <!doctype html>
 <html lang="en">
@@ -58,6 +128,9 @@ header("Content-Security-Policy: default-src 'self'; script-src 'self'; worker-s
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= e($job['title']) ?></title>
+    <?php if (is_string($jsonLd)): ?>
+        <script type="application/ld+json"><?= $jsonLd ?></script>
+    <?php endif; ?>
     <link rel="stylesheet" href="<?= e(url_path('/assets/style.css')) ?>">
 </head>
 <body class="player-page<?= $embed ? ' embed-page' : '' ?>">
