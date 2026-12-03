@@ -157,12 +157,6 @@ parameters:
 			path: ../src/bootstrap.php
 
 		-
-			message: '#^Function collection_handled_paths\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: ../src/bootstrap.php
-
-		-
 			message: '#^Function collection_playlist\(\) return type has no value type specified in iterable type array\.$#'
 			identifier: missingType.iterableValue
 			count: 1

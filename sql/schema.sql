@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 -- moves the pointer. The previous file stays addressable by its hash.
 CREATE TABLE IF NOT EXISTS placements (
   collection VARCHAR(64) NOT NULL,
-  logical_key VARCHAR(64) NOT NULL,
+  logical_key VARCHAR(255) NOT NULL,
   job_id CHAR(64) NOT NULL,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (collection, logical_key),

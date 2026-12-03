@@ -3,10 +3,15 @@
 
 require_once dirname(__DIR__) . '/src/bootstrap.php';
 
-admin_auth();
-
 $method = $_SERVER['REQUEST_METHOD'];
 $path = preg_replace('~^/api~', '', request_path());
+
+// tusd on this machine, not a browser. The handler rejects every other caller.
+if ($method === 'POST' && $path === '/tus/hook') {
+    tus_hook();
+}
+
+admin_auth();
 
 try {
     if ($method === 'GET' && $path === '/jobs') {
@@ -47,9 +52,29 @@ try {
         $catalog = collection_has_catalog($matches[1]);
         json_out([
             'files' => list_collection_files($matches[1]),
+            'stored' => collection_stored_files($matches[1]),
+            'folder' => collection_folder($matches[1], (string) ($_GET['path'] ?? '')),
             'catalog' => $catalog,
             'census' => $catalog ? collection_catalog_census($matches[1]) : null,
         ]);
+    }
+
+    // A text file is shown. A video is downloaded. The path cannot leave the collection.
+    if ($method === 'GET' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/file$~', $path, $matches)) {
+        send_collection_file($matches[1], (string) ($_GET['path'] ?? ''), ($_GET['download'] ?? '') === '1');
+    }
+
+    // Remove a file from the collection folder. The published video stays.
+    if ($method === 'DELETE' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/files$~', $path, $matches)) {
+        check_csrf();
+        $data = json_decode(file_get_contents('php://input'), true);
+        if (!is_array($data)) {
+            fail('Invalid JSON');
+        }
+        $deleted = !empty($data['folder'])
+            ? delete_collection_folder($matches[1], (string) ($data['path'] ?? ''))
+            : delete_collection_file($matches[1], (string) ($data['path'] ?? ''));
+        json_out(['deleted' => $deleted]);
     }
 
     // Store a video in the collection and leave it there. It shows up as a new
@@ -81,6 +106,16 @@ try {
         ], 201);
     }
 
+    // A short-lived token for the collection the signed-in person already picked.
+    // The browser never sends a destination directory.
+    if ($method === 'POST' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/uploads/session$~', $path, $matches)) {
+        check_csrf();
+        if (!tus_enabled()) {
+            fail('Browser upload is disabled', 404);
+        }
+        json_out(tus_session($matches[1]));
+    }
+
     // The scan hashes every video that is present. That can take longer than the
     // web server is willing to wait, so it runs in the background and the page polls.
     if ($method === 'GET' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/queue$~', $path, $matches)) {
@@ -101,6 +136,24 @@ try {
             fail('Not found', 404);
         }
         json_out($collection);
+    }
+
+    if ($method === 'GET' && $path === '/keys' && isset($_GET['key'])) {
+        $collection = trim((string) ($_GET['collection'] ?? ''));
+        $key = trim((string) $_GET['key']);
+        $job = ($collection !== '' && $key !== '' && collection_is_visible($collection))
+            ? placement_job($collection, $key)
+            : null;
+        if (!$job || !job_is_visible($job)) {
+            json_out(['placement' => null]);
+        }
+        json_out(['placement' => [
+            'id' => $job['id'],
+            'logical_key' => $job['logical_key'],
+            'title' => $job['title'],
+            'display_title' => display_title($job),
+            'status' => $job['status'],
+        ]]);
     }
 
     if ($method === 'GET' && $path === '/keys') {
@@ -166,6 +219,9 @@ try {
         }
         $collection = trim((string) ($data['collection'] ?? ''));
         $key = trim((string) ($data['logical_key'] ?? ''));
+        if ($key === '') {
+            $key = logical_key_from_path((string) ($data['source'] ?? ''));
+        }
         require_placement_pair($collection, $key);
         if ($collection === '') {
             fail('Choose a collection');
@@ -201,6 +257,9 @@ try {
         $title = trim((string) ($_POST['title'] ?? '')) ?: $name;
         $collection = trim((string) ($_POST['collection'] ?? ''));
         $key = trim((string) ($_POST['logical_key'] ?? ''));
+        if ($key === '') {
+            $key = logical_key_from_path($name);
+        }
         require_placement_pair($collection, $key);
         if ($collection === '') {
             fail('Choose a collection');

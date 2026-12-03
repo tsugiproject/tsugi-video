@@ -58,8 +58,14 @@ if (preg_match('~^/(watch|embed)/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-
 }
 
 // Let the built-in server send real files under public/, such as assets.
+// It does not know .mjs, and a module served as anything else never runs.
 $file = realpath(__DIR__ . $uri);
 if ($file && str_starts_with($file, __DIR__ . '/') && is_file($file)) {
+    if (str_ends_with($file, '.mjs')) {
+        header('Content-Type: application/javascript');
+        readfile($file);
+        return true;
+    }
     return false;
 }
 

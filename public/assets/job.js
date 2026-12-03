@@ -1,15 +1,3 @@
-const base = (window.VIDEO_BASE || '').replace(/\/$/, '');
-function api(path) { return base + path; }
-
-function when(value) {
-  if (!value) return '—';
-  const date = new Date(String(value).replace(' ', 'T') + 'Z');
-  if (Number.isNaN(date.getTime())) return value;
-  const pad = (n) => String(n).padStart(2, '0');
-  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
-}
-document.querySelectorAll('time[data-utc]').forEach((el) => { el.textContent = when(el.dataset.utc); });
-
 document.querySelector('main').addEventListener('click', async (event) => {
   const copy = event.target.closest('button[data-copy]');
   if (copy) {

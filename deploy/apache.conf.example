@@ -30,6 +30,17 @@
     <LocationMatch "^/media/\." >
         Require all denied
     </LocationMatch>
+    # Folder uploads. Uncomment after tusd is running and mod_proxy, mod_proxy_http,
+    # and mod_headers are loaded. The browser talks to this host. tusd stays on
+    # localhost. Match -base-path from `php bin/tusd.php`.
+    # ProxyPreserveHost On
+    # ProxyPass /tus/ http://127.0.0.1:1080/tus/
+    # ProxyPassReverse /tus/ http://127.0.0.1:1080/tus/
+    # RequestHeader set X-Forwarded-Proto "https"
+    # RequestHeader set X-Forwarded-Host "video-manage.tsugi.org"
+    # LimitRequestBody 0
+    # ProxyTimeout 600
+    # Timeout 600
     ErrorLog ${APACHE_LOG_DIR}/video-server-error.log
     CustomLog ${APACHE_LOG_DIR}/video-server-access.log combined
 </VirtualHost>

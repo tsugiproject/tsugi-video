@@ -55,6 +55,24 @@ try {
     $errors++;
 }
 
+if (tus_enabled()) {
+    $binary = tus_binary();
+    $ready = tus_binary_ready($binary);
+    echo ($ready ? 'OK' : 'WARN') . " tusd: $binary\n";
+    if (!$ready) {
+        $errors++;
+    }
+    try {
+        echo 'tus staging: ' . tus_staging_dir() . "\n";
+        echo 'tus path: ' . tus_public_base_path() . "\n";
+    } catch (Throwable $error) {
+        echo 'WARN tus: ' . $error->getMessage() . "\n";
+        $errors++;
+    }
+} else {
+    echo "tus: disabled\n";
+}
+
 $inbox = pathof('inbox');
 if ($inbox === '') {
     echo "inbox: not configured\n";

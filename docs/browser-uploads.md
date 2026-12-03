@@ -1,0 +1,127 @@
+# Folder uploads
+
+The dashboard can take a folder from the browser and store it in the collection that is already selected. That folder is `{storage}/collections/{collection}/`. There is no separate inbox directory. The name of the folder you drop is not stored. The folders inside it are. A file at a path that is already there is replaced only after the new upload finishes. Files that are in the collection but not in this drop are left alone.
+
+Nothing is encoded by the upload. Process media.yaml hashes each video and leaves a video that already has a job alone. Uploading the same video again is fine. Encoding it again is not.
+
+Partial uploads live in `{storage}/tus-staging`, next to `collections` and not inside it. The scanner does not read that directory. A finished file is renamed into the collection. Staging is on the same disk as the collection so that rename does not become a copy. On the production host that disk is the EFS mount. Do not point staging at the root disk while collections are on EFS.
+
+The browser talks to Apache. Apache proxies to tusd on `127.0.0.1`. The browser never opens the tusd port. tusd does not encode, transcribe, or write the queue.
+
+`tus.enabled` defaults to off. With it off, or with tusd stopped, the rest of the app behaves as before. The one-file form still uses PHP's upload limits.
+
+## What can be stored
+
+Video files (`mp4`, `m4v`, `mov`, `webm`, `mkv`, `avi`, `mpg`, `mpeg`), `media.yaml`, and `.txt` sidecars such as a whisper vocabulary or replacements file. Anything else in the folder is skipped. A path that climbs out of the collection is rejected.
+
+## macOS and MAMP
+
+MAMP is already serving this app at the `base_url` in `config.php`, including a prefix such as `/tsugi-video` and a port such as `8888`.
+
+1. Install the binary. Intel and Apple Silicon use different archives. The script picks from `uname`.
+
+   ```sh
+   bash bin/install-tusd.sh
+   ```
+
+   That writes `var/tusd/tusd`. You do not need a Go compiler, Docker, or Node.
+
+2. In `config.php`, set `tus.enabled` to `true`. Leave `listen` at `127.0.0.1:1080` unless that port is taken. Leave `staging` empty to use `{storage}/tus-staging`.
+
+3. Turn on Apache's proxy modules. In MAMP's `httpd.conf` the lines are often commented:
+
+   ```
+   LoadModule proxy_module modules/mod_proxy.so
+   LoadModule proxy_http_module modules/mod_proxy_http.so
+   LoadModule headers_module modules/mod_headers.so
+   ```
+
+4. The app's root `.htaccess` proxies `/tus/` to `127.0.0.1:1080`, which is the default `tus.listen`. That is enough for MAMP. A 404 page from Apache means that rule is not in effect. `ProxyPass` is ignored in `.htaccess`. If you would rather proxy in the MAMP server config, for an app at `http://localhost:8888/tsugi-video` the path is `/tsugi-video/tus/`:
+
+   ```
+   ProxyPreserveHost On
+   ProxyPass /tsugi-video/tus/ http://127.0.0.1:1080/tsugi-video/tus/
+   ProxyPassReverse /tsugi-video/tus/ http://127.0.0.1:1080/tsugi-video/tus/
+   RequestHeader set X-Forwarded-Proto "http"
+   RequestHeader set X-Forwarded-Host "localhost:8888"
+   LimitRequestBody 0
+   ProxyTimeout 600
+   Timeout 600
+   ```
+
+   If MAMP's `RequestReadTimeout` gives up on a slow chunk, raise it. A 32 MiB chunk on a slow link needs more than a few seconds. Restart Apache after a change to `httpd.conf`. The `.htaccess` proxy does not need a restart.
+
+5. Run tusd in the foreground and leave that terminal open:
+
+   ```sh
+   php bin/tusd.php
+   ```
+
+   It prints the public path and the staging directory. `php bin/doctor.php` should report the binary.
+
+6. Sign in, pick a collection, and drop a folder. Then Process media.yaml.
+
+`php -S` cannot proxy to tusd. Use MAMP for this.
+
+## Ubuntu and Apache
+
+The same PHP decides the collection, the path, and the move. Install a Linux binary with `bash bin/install-tusd.sh`, or copy a `tusd_linux_amd64.tar.gz` (or `arm64`) from the [tusd releases](https://github.com/tus/tusd/releases) onto the server and point `tus.binary` at it.
+
+Run it as the Apache user so both can read staging and write the collection:
+
+```sh
+sudo cp deploy/tusd.service.example /etc/systemd/system/tusd.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now tusd
+```
+
+Edit the paths in the unit first. `www-data` has to be able to read `config.php`.
+
+Enable the modules and the proxy. The commented block in `deploy/apache.conf.example` is the production shape. On a host whose public path is `/tus/` (no install prefix):
+
+```
+ProxyPreserveHost On
+ProxyPass /tus/ http://127.0.0.1:1080/tus/
+ProxyPassReverse /tus/ http://127.0.0.1:1080/tus/
+RequestHeader set X-Forwarded-Proto "https"
+RequestHeader set X-Forwarded-Host "video-manage.tsugi.org"
+LimitRequestBody 0
+ProxyTimeout 600
+Timeout 600
+```
+
+HTTPS stops at Apache. tusd speaks plain HTTP on localhost. Put the proxy on the management host. The public cached host does not serve the API or the upload.
+
+`tus.hook_url` can stay empty. tusd then calls `https://127.0.0.1/.../api/tus/hook` and skips certificate name checks for that loopback call. The vhost Apache picks for `127.0.0.1` has to be this app. If it is not, set `hook_url` to `https://video-manage.tsugi.org/api/tus/hook` and make that name resolve to `127.0.0.1` on the server (so the connection is still loopback). The hook refuses every caller that is not loopback, and it refuses a request that does not carry the server's hook key. The key is not sent to the browser.
+
+Staging and the collection directory need to be writable by `www-data`. They are mode `0770` for collection folders. Staging is created mode `0777` because tusd and PHP may briefly be different users on a dev machine. The files are not under the document root. After a file lands in the collection it is mode `0644`.
+
+A daily cron is the backstop for a move that failed after the bytes were stored, and it deletes unfinished uploads older than `partial_hours` (168 by default, a week):
+
+```
+0 4 * * * www-data php /var/www/video-server/bin/tus-recover.php
+```
+
+## Chunks and Cloudflare
+
+The defaults are 32 MiB chunks and 3 files at a time (`chunk_bytes` and `concurrent`). The management host is meant to stay DNS-only, so Cloudflare's proxy timeout does not sit on the upload. If that host is proxied anyway, keep chunks at 32 MiB so one request finishes inside Cloudflare's 100 second limit on a normal connection, and do not turn the chunk size up to the whole file.
+
+## Resume
+
+Closing the laptop and coming back continues a partial file. Reloading the page and choosing the same files again continues them too. The browser remembers an upload by the host, the signed-in person, the collection, and the file. The same file sent to two collections is two uploads. After a restart the browser may ask you to pick the original files again. Files larger than about 10 MiB are not kept in the browser's database. Picking them again is what resumes them.
+
+## Troubleshooting
+
+`php bin/tusd.php` says the binary is missing. Run `bash bin/install-tusd.sh`.
+
+The dashboard says it could not start the upload. `tus.enabled` is off, the account does not own the collection, or `api_token` is still a `CHANGE_ME` placeholder.
+
+The dashboard reports a 404, or a network error, at the start of a file. Apache is answering `/tus/` itself instead of proxying to tusd. The root `.htaccess` rule does that proxy for the default `127.0.0.1:1080`. A `ProxyPass` in the server config has to use the same trailing slash as tusd's base path. Restart Apache after enabling `proxy_http` or editing that config.
+
+The tusd log shows `UploadCreated` and then the staging file stays empty. Look at the `url=` in that line. A host like `localhost:8888, localhost:8888` means `X-Forwarded-Host` was added twice, so the browser has nowhere to send the bytes. The `.htaccess` proxy lets mod_proxy set that header once. Remove the stuck file from the upload list and drop it again.
+
+An upload runs and then the file is not in the collection. Read the tusd terminal. The hook has to reach Apache on this machine. `php bin/tus-recover.php` moves a finished staging file that already passed the ownership check, and prints how many it moved.
+
+A second drop of the same folder replaces those paths and leaves every other file in the collection where it was.
+
+`php bin/tus-self-check.php` checks path rejection and the rename into a temporary directory. It does not talk to MySQL or to a real collection.

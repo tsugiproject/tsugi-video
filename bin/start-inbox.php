@@ -477,6 +477,14 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         }
         $key = scalar_text($entry['logical_key'] ?? '');
         $collection = scalar_text($entry['collection'] ?? '');
+        // No key in media.yaml means the path is the key: folder/file-name.mp4 becomes folder_file_name.
+        if ($key === '' && ($collection !== '' || collection_slug_of_path($path) !== null)) {
+            try {
+                $key = logical_key_from_path($relative);
+            } catch (InvalidArgumentException $error) {
+                out('WARN  ' . $relative . ' logical key skipped: ' . $error->getMessage());
+            }
+        }
         // A media.yaml inside a collection folder does not have to repeat the collection name.
         if ($collection === '' && $key !== '') {
             $inside = collection_slug_of_path($path);
@@ -498,7 +506,7 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
             $totals['skipped']++;
             continue;
         }
-        // A collection with no logical key still chooses the destination. It does not get a key.
+        // A key from media.yaml wins. A blank key was already filled from the file path.
         $assign = $place && $key !== '';
 
         $existing = job_by_id($hash);

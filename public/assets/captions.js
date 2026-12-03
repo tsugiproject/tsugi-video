@@ -1,6 +1,3 @@
-const base = (window.VIDEO_BASE || '').replace(/\/$/, '');
-function api(path) { return base + path; }
-
 const form = document.getElementById('caption-upload');
 const fileInput = form.querySelector('input[type=file]');
 const fileName = document.getElementById('caption-file');

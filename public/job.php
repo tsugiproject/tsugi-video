@@ -44,6 +44,7 @@ if (is_file($logPath)) {
         $log = implode("\n", $lines);
     }
 }
+$backCollection = dashboard_return_collection((string) ($_GET['collection'] ?? ''));
 $seconds = $job['duration'] === null ? null : (float) $job['duration'];
 $clock = '—';
 if ($seconds !== null && $seconds > 0) {
@@ -68,7 +69,7 @@ if ($seconds !== null && $seconds > 0) {
 <main>
     <header>
         <h1>Video</h1>
-        <span class="muted"><a href="<?= e(url_path('/')) ?>">Dashboard</a> · <a href="<?= e(url_path('/library.php')) ?>">Library</a></span>
+        <span class="muted"><a href="<?= e(dashboard_href('library', $backCollection)) ?>">Library</a></span>
     </header>
 
     <section>
@@ -163,6 +164,7 @@ if ($seconds !== null && $seconds > 0) {
     </section>
 </main>
 <script>window.VIDEO_BASE=<?= json_encode(base_path(), JSON_UNESCAPED_SLASHES) ?>;window.JOB_ID=<?= json_encode($id) ?>;</script>
+<script src="<?= e(url_path('/assets/common.js')) ?>?v=<?= (int) filemtime(__DIR__ . '/assets/common.js') ?>"></script>
 <script src="<?= e(url_path('/assets/job.js')) ?>?v=<?= (int) filemtime(__DIR__ . '/assets/job.js') ?>"></script>
 </body>
 </html>
