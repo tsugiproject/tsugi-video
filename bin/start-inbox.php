@@ -570,7 +570,8 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
 }
 
 try {
-    $parsed = parse_inbox_args($argv);
+    $cliArgs = $_SERVER['argv'] ?? [];
+    $parsed = parse_inbox_args(is_array($cliArgs) ? $cliArgs : []);
 } catch (InvalidArgumentException $error) {
     fwrite(STDERR, $error->getMessage() . "\n");
     exit(1);
