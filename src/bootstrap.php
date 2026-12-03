@@ -968,6 +968,26 @@ function collection_slug_of_path(string $path): ?string
     return $row ? (string) $row['slug'] : null;
 }
 
+// week1/intro.mp4 for a file that already lives in that collection. Null when the
+// file is still outside the collection and will be copied in.
+function collection_relative_of_file(string $path): ?string
+{
+    $slug = collection_slug_of_path($path);
+    if ($slug === null) {
+        return null;
+    }
+    $root = realpath(collections_root());
+    $real = realpath($path);
+    if ($root === false || $real === false) {
+        return null;
+    }
+    $prefix = $root . '/' . $slug . '/';
+    if (!str_starts_with($real, $prefix)) {
+        return null;
+    }
+    return substr($real, strlen($prefix));
+}
+
 // Same answer as collection_slug_of_path, read from the stored path. A deleted
 // source file still names its collection, so the owner keeps the job page.
 function collection_slug_of_stored_path(string $path): ?string
@@ -1207,6 +1227,19 @@ function logical_key_from_path(string $relative): string
     }
 }
 
+// A typed key wins. Otherwise the logical_key in media.yaml for this path wins.
+// The path is the key only when the catalog does not name one.
+function logical_key_for_enqueue(string $collection, string $relative): string
+{
+    $relative = collections_relative($relative);
+    $named = collection_catalog_meta(ensure_collection_dir($collection));
+    $catalog = trim((string) ($named[$relative]['logical_key'] ?? ''));
+    if ($catalog !== '') {
+        return placement_token($catalog);
+    }
+    return logical_key_from_path($relative);
+}
+
 function canonical_collection(string $name): string
 {
     $name = placement_token($name);
@@ -1236,19 +1269,6 @@ function require_placement_pair(string $collection, string $key): void
     if ($key !== '') {
         placement_token($key);
     }
-}
-
-function placed_job(array $job, string $collection, string $key): array
-{
-    if ($collection !== '' && $key !== '') {
-        assign_placement($job['id'], $collection, $key);
-    }
-    $public = public_job(job_by_id($job['id']));
-    // Cron remains the backstop. This only helps when nothing is already rendering.
-    if ($public['status'] === 'queued') {
-        start_worker();
-    }
-    return $public;
 }
 
 // Start one worker and return. If a worker holds the lock, the new process exits immediately.
@@ -1281,21 +1301,82 @@ function php_cli_binary(): string
     return 'php';
 }
 
+// One lock for queueing a file, deleting a source, retrying a job, and a worker
+// claiming a job. These writes are rare. The lock is what keeps a delete from
+// removing a file after the busy check and before the job row exists.
+function job_write_lock(int $seconds = 30): bool
+{
+    $statement = db()->prepare('SELECT GET_LOCK(?, ?)');
+    $statement->execute(['video-job-write', $seconds]);
+    return (int) $statement->fetchColumn() === 1;
+}
+
+function job_write_unlock(): void
+{
+    $statement = db()->prepare('SELECT RELEASE_LOCK(?)');
+    $statement->execute(['video-job-write']);
+}
+
+/**
+ * @template T
+ * @param callable(): T $work
+ * @return T
+ */
+function with_job_lock(callable $work): mixed
+{
+    if (!job_write_lock(30)) {
+        throw new ConflictException('A collection change is in progress. Try again.');
+    }
+    try {
+        return $work();
+    } finally {
+        job_write_unlock();
+    }
+}
+
+/**
+ * @template T
+ * @param callable(): T $work
+ * @return T
+ */
+function db_atomic(callable $work): mixed
+{
+    $pdo = db();
+    if ($pdo->inTransaction()) {
+        return $work();
+    }
+    $pdo->beginTransaction();
+    try {
+        $result = $work();
+        $pdo->commit();
+        return $result;
+    } catch (Throwable $error) {
+        try {
+            $pdo->rollBack();
+        } catch (PDOException) {
+            // commit() can fail after the transaction is already closed.
+        }
+        throw $error;
+    }
+}
+
 // Point collection/key at this job. An existing key moves to the new video.
 function assign_placement(string $jobId, string $collection, string $key): array
 {
-    $collection = canonical_collection($collection);
-    $key = canonical_key($collection, $key);
-    $existing = db()->prepare('SELECT job_id FROM placements WHERE collection = ? AND logical_key = ?');
-    $existing->execute([$collection, $key]);
-    $previous = $existing->fetchColumn();
-    $statement = db()->prepare('INSERT INTO placements (collection, logical_key, job_id) VALUES (?,?,?) AS new ON DUPLICATE KEY UPDATE job_id = new.job_id, updated_at = CURRENT_TIMESTAMP');
-    $statement->execute([$collection, $key, $jobId]);
-    return [
-        'collection' => $collection,
-        'logical_key' => $key,
-        'replaced' => is_string($previous) && $previous !== $jobId,
-    ];
+    return db_atomic(function () use ($jobId, $collection, $key): array {
+        $collection = canonical_collection($collection);
+        $key = canonical_key($collection, $key);
+        $existing = db()->prepare('SELECT job_id FROM placements WHERE collection = ? AND logical_key = ?');
+        $existing->execute([$collection, $key]);
+        $previous = $existing->fetchColumn();
+        $statement = db()->prepare('INSERT INTO placements (collection, logical_key, job_id) VALUES (?,?,?) AS new ON DUPLICATE KEY UPDATE job_id = new.job_id, updated_at = CURRENT_TIMESTAMP');
+        $statement->execute([$collection, $key, $jobId]);
+        return [
+            'collection' => $collection,
+            'logical_key' => $key,
+            'replaced' => is_string($previous) && $previous !== $jobId,
+        ];
+    });
 }
 
 function job_placements(string $id): array
@@ -1993,10 +2074,42 @@ function delete_caption_track(string $id, string $language): void
     }
 }
 
-// A file already in a collection folder is the copy the worker reads.
-// collectionsRel copies an outside file into that collection. A file with no
-// collection is refused. A finished match is returned as-is. A failed match is queued again.
-function create_job(string $source, string $original, string $title, bool $captions, ?string $collectionsRel = null): array
+/**
+ * @return array{size:int,mtime:int,inode:int}|null
+ */
+function collection_file_stamp(string $path): ?array
+{
+    clearstatcache(true, $path);
+    if (!is_file($path)) {
+        return null;
+    }
+    $size = filesize($path);
+    $mtime = filemtime($path);
+    $inode = fileinode($path);
+    if ($size === false || $mtime === false || $inode === false) {
+        return null;
+    }
+    return ['size' => (int) $size, 'mtime' => (int) $mtime, 'inode' => (int) $inode];
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function stored_job(string $id): array
+{
+    $job = job_by_id($id);
+    if ($job === null) {
+        throw new RuntimeException('Could not read the job');
+    }
+    return $job;
+}
+
+/**
+ * Hash and, when needed, copy the source. The job row is written later, under the lock.
+ *
+ * @return array{destination:string,stamp:array{size:int,mtime:int,inode:int},id:string,original:string,title:string,captions:bool,wroteFile:bool}
+ */
+function prepare_job_file(string $source, string $original, string $title, bool $captions, ?string $collectionsRel): array
 {
     require_media_mount();
     $real = realpath($source);
@@ -2019,21 +2132,77 @@ function create_job(string $source, string $original, string $title, bool $capti
             throw new InvalidArgumentException('Unknown collection');
         }
         $collectionsRel = $slug['slug'] . '/' . $rest;
-        $collectionsDest = collections_root() . '/' . $collectionsRel;
-        $replaced = is_file($collectionsDest);
+        $replaced = is_file(collections_root() . '/' . $collectionsRel);
         $destination = place_collection_file($real, $collectionsRel);
         $wroteFile = !$replaced;
     } else {
         throw new InvalidArgumentException('Choose a collection');
     }
 
+    $stamp = collection_file_stamp($destination);
+    if ($stamp === null) {
+        throw new RuntimeException('Could not read source file');
+    }
     $id = hash_file('sha256', $destination);
     if ($id === false) {
         throw new RuntimeException('Could not hash source file');
     }
-    $bytes = filesize($destination);
-    $bytes = $bytes === false ? null : (int) $bytes;
+    return [
+        'destination' => $destination,
+        'stamp' => $stamp,
+        'id' => $id,
+        'original' => $original,
+        'title' => $title,
+        'captions' => $captions,
+        'wroteFile' => $wroteFile,
+    ];
+}
 
+/**
+ * The job row and its logical key commit together. A new copy is removed if that commit fails.
+ *
+ * @param array{destination:string,stamp:array{size:int,mtime:int,inode:int},id:string,original:string,title:string,captions:bool,wroteFile:bool} $prepared
+ * @return array{job:array<string,mixed>,placement:?array{collection:string,logical_key:string,replaced:bool}}
+ */
+function commit_job(array $prepared, string $collection, string $key): array
+{
+    return with_job_lock(function () use ($prepared, $collection, $key): array {
+        if (collection_file_stamp($prepared['destination']) !== $prepared['stamp']) {
+            throw new ConflictException('That file changed. Try again.');
+        }
+        try {
+            return db_atomic(function () use ($prepared, $collection, $key): array {
+                $job = write_job_row($prepared);
+                $placement = null;
+                if ($collection !== '' && $key !== '') {
+                    $placement = assign_placement($job['id'], $collection, $key);
+                }
+                return ['job' => $job, 'placement' => $placement];
+            });
+        } catch (Throwable $error) {
+            if ($prepared['wroteFile'] && !$error instanceof ConflictException && is_file($prepared['destination'])) {
+                @unlink($prepared['destination']);
+            }
+            throw $error;
+        }
+    });
+}
+
+/**
+ * A file already in a collection folder is the copy the worker reads.
+ * A finished match is returned as-is. A failed match is queued again.
+ *
+ * @param array{destination:string,stamp:array{size:int,mtime:int,inode:int},id:string,original:string,title:string,captions:bool,wroteFile:bool} $prepared
+ * @return array<string, mixed>
+ */
+function write_job_row(array $prepared): array
+{
+    $destination = $prepared['destination'];
+    $id = $prepared['id'];
+    $bytes = $prepared['stamp']['size'];
+    $original = $prepared['original'];
+    $title = $prepared['title'];
+    $captions = $prepared['captions'];
     $existing = job_by_id($id);
     if ($existing) {
         if ($existing['status'] === 'processing') {
@@ -2044,25 +2213,42 @@ function create_job(string $source, string $original, string $title, bool $capti
             if (path_in_collections($destination) && (string) $existing['source_path'] !== $destination) {
                 $statement = db()->prepare('UPDATE jobs SET source_path=?, source_bytes=?, original_name=?, updated_at=CURRENT_TIMESTAMP WHERE id=?');
                 $statement->execute([$destination, $bytes, $original, $id]);
-                return job_by_id($id);
+                return stored_job($id);
             }
             return $existing;
         }
         $statement = db()->prepare("UPDATE jobs SET title=?, original_name=?, source_path=?, source_bytes=?, captions=?, status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
         $statement->execute([$title, $original, $destination, $bytes, $captions ? 1 : 0, $id]);
-        return job_by_id($id);
+        return stored_job($id);
     }
 
     $statement = db()->prepare('INSERT INTO jobs (id,title,original_name,source_path,source_bytes,captions) VALUES (?,?,?,?,?,?)');
-    try {
-        $statement->execute([$id, $title, $original, $destination, $bytes, $captions ? 1 : 0]);
-    } catch (Throwable $error) {
-        if ($wroteFile) {
-            @unlink($destination);
-        }
-        throw $error;
+    $statement->execute([$id, $title, $original, $destination, $bytes, $captions ? 1 : 0]);
+    return stored_job($id);
+}
+
+/**
+ * Queue a collection file and point its logical key at the job, in one commit.
+ *
+ * @return array{job:array<string,mixed>,placement:?array{collection:string,logical_key:string,replaced:bool}}
+ */
+function enqueue_job_row(string $source, string $original, string $title, bool $captions, ?string $collectionsRel, string $collection, string $key): array
+{
+    return commit_job(prepare_job_file($source, $original, $title, $captions, $collectionsRel), $collection, $key);
+}
+
+// Cron remains the backstop. This only helps when nothing is already rendering.
+/**
+ * @return array<string, mixed>
+ */
+function enqueue_file(string $source, string $original, string $title, bool $captions, ?string $collectionsRel, string $collection, string $key): array
+{
+    $result = enqueue_job_row($source, $original, $title, $captions, $collectionsRel, $collection, $key);
+    $public = public_job(stored_job((string) $result['job']['id']));
+    if ($public['status'] === 'queued') {
+        start_worker();
     }
-    return job_by_id($id);
+    return $public;
 }
 
 // A video already sitting in a collection. The path is relative to that folder.
@@ -2621,9 +2807,18 @@ function collection_folder(string $slug, string $relative = ''): array
 // A queued or processing job still needs the file, so that delete is refused.
 function delete_collection_file(string $slug, string $relative): string
 {
-    require_media_mount();
     $slug = require_collection($slug);
     $relative = collections_relative($relative);
+    return with_job_lock(function () use ($slug, $relative): string {
+        return db_atomic(function () use ($slug, $relative): string {
+            return delete_collection_file_locked($slug, $relative);
+        });
+    });
+}
+
+function delete_collection_file_locked(string $slug, string $relative): string
+{
+    require_media_mount();
     $base = realpath(collections_root() . '/' . $slug);
     if ($base === false || !is_dir($base)) {
         throw new InvalidArgumentException('That file is not in the collection');
@@ -2743,9 +2938,18 @@ function send_collection_file(string $slug, string $relative, bool $download): n
 // A queued or processing job anywhere inside the folder blocks the delete.
 function delete_collection_folder(string $slug, string $relative): string
 {
-    require_media_mount();
     $slug = require_collection($slug);
     $relative = collections_relative($relative);
+    return with_job_lock(function () use ($slug, $relative): string {
+        return db_atomic(function () use ($slug, $relative): string {
+            return delete_collection_folder_locked($slug, $relative);
+        });
+    });
+}
+
+function delete_collection_folder_locked(string $slug, string $relative): string
+{
+    require_media_mount();
     $base = realpath(collections_root() . '/' . $slug);
     if ($base === false || !is_dir($base)) {
         throw new InvalidArgumentException('That folder is not in the collection');

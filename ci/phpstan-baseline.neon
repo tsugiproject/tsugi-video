@@ -169,12 +169,6 @@ parameters:
 			path: ../src/bootstrap.php
 
 		-
-			message: '#^Function create_job\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: ../src/bootstrap.php
-
-		-
 			message: '#^Function current_user\(\) return type has no value type specified in iterable type array\.$#'
 			identifier: missingType.iterableValue
 			count: 1
@@ -320,18 +314,6 @@ parameters:
 
 		-
 			message: '#^Function people_directory\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: ../src/bootstrap.php
-
-		-
-			message: '#^Function placed_job\(\) has parameter \$job with no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: ../src/bootstrap.php
-
-		-
-			message: '#^Function placed_job\(\) return type has no value type specified in iterable type array\.$#'
 			identifier: missingType.iterableValue
 			count: 1
 			path: ../src/bootstrap.php

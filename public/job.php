@@ -45,6 +45,10 @@ if (is_file($logPath)) {
     }
 }
 $backCollection = dashboard_return_collection((string) ($_GET['collection'] ?? ''));
+$captionsQuery = ['id' => $id];
+if ($backCollection !== '') {
+    $captionsQuery['collection'] = $backCollection;
+}
 $seconds = $job['duration'] === null ? null : (float) $job['duration'];
 $clock = '—';
 if ($seconds !== null && $seconds > 0) {
@@ -138,7 +142,7 @@ if ($seconds !== null && $seconds > 0) {
         </table>
         <p class="actions">
             <?php if ($ready): ?>
-                <a href="<?= e(url_path('/captions.php') . '?id=' . $id) ?>">Manage Captions</a>
+                <a href="<?= e(url_path('/captions.php') . '?' . http_build_query($captionsQuery, '', '&', PHP_QUERY_RFC3986)) ?>">Manage Captions</a>
                 ·
             <?php endif; ?>
             <?php if ($job['status'] === 'failed'): ?>

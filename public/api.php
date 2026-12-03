@@ -219,16 +219,16 @@ try {
         }
         $collection = trim((string) ($data['collection'] ?? ''));
         $key = trim((string) ($data['logical_key'] ?? ''));
-        if ($key === '') {
-            $key = logical_key_from_path((string) ($data['source'] ?? ''));
-        }
-        require_placement_pair($collection, $key);
         if ($collection === '') {
             fail('Choose a collection');
         }
         $collection = require_collection($collection);
         $relative = collections_relative((string) ($data['source'] ?? ''));
         $file = collection_source_file($collection, $relative);
+        if ($key === '') {
+            $key = logical_key_for_enqueue($collection, $relative);
+        }
+        require_placement_pair($collection, $key);
         $title = trim((string) ($data['title'] ?? ''));
         if ($title === '') {
             $named = collection_catalog_meta(ensure_collection_dir($collection));
@@ -237,8 +237,7 @@ try {
         if ($title === '') {
             $title = basename($relative);
         }
-        $job = create_job($file, $relative, $title, (bool) ($data['captions'] ?? true));
-        json_out(placed_job($job, $collection, $key), 201);
+        json_out(enqueue_file($file, $relative, $title, (bool) ($data['captions'] ?? true), null, $collection, $key), 201);
     }
 
     if ($method === 'POST' && $path === '/uploads') {
@@ -257,17 +256,17 @@ try {
         $title = trim((string) ($_POST['title'] ?? '')) ?: $name;
         $collection = trim((string) ($_POST['collection'] ?? ''));
         $key = trim((string) ($_POST['logical_key'] ?? ''));
-        if ($key === '') {
-            $key = logical_key_from_path($name);
-        }
-        require_placement_pair($collection, $key);
         if ($collection === '') {
             fail('Choose a collection');
         }
         $collection = require_collection($collection);
-        $stored = place_collection_file($file['tmp_name'], $collection . '/' . collections_relative($name));
-        $job = create_job($stored, $name, $title, isset($_POST['captions']));
-        json_out(placed_job($job, $collection, $key), 201);
+        $storedName = collections_relative($name);
+        if ($key === '') {
+            $key = logical_key_for_enqueue($collection, $storedName);
+        }
+        require_placement_pair($collection, $key);
+        $stored = place_collection_file($file['tmp_name'], $collection . '/' . $storedName);
+        json_out(enqueue_file($stored, $name, $title, isset($_POST['captions']), null, $collection, $key), 201);
     }
 
     // Drop the files and the queue row. A running worker still owns a processing job.
@@ -288,8 +287,19 @@ try {
         if ($job['status'] !== 'failed') {
             fail('Only failed jobs can be retried', 409);
         }
-        $statement = db()->prepare("UPDATE jobs SET status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
-        $statement->execute([$matches[1]]);
+        with_job_lock(function () use ($matches): void {
+            db_atomic(function () use ($matches): void {
+                $current = job_by_id($matches[1]);
+                if ($current === null) {
+                    throw new InvalidArgumentException('Not found');
+                }
+                if ($current['status'] !== 'failed') {
+                    throw new ConflictException('Only failed jobs can be retried');
+                }
+                $statement = db()->prepare("UPDATE jobs SET status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
+                $statement->execute([$matches[1]]);
+            });
+        });
         start_worker();
         json_out(public_job(job_by_id($matches[1])));
     }

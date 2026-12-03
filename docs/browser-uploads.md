@@ -42,14 +42,14 @@ MAMP is already serving this app at the `base_url` in `config.php`, including a 
    ProxyPreserveHost On
    ProxyPass /tsugi-video/tus/ http://127.0.0.1:1080/tsugi-video/tus/
    ProxyPassReverse /tsugi-video/tus/ http://127.0.0.1:1080/tsugi-video/tus/
-   RequestHeader set X-Forwarded-Proto "http"
-   RequestHeader set X-Forwarded-Host "localhost:8888"
+   RequestHeader unset X-Forwarded-Proto
+   RequestHeader unset X-Forwarded-Host
    LimitRequestBody 0
    ProxyTimeout 600
    Timeout 600
    ```
 
-   If MAMP's `RequestReadTimeout` gives up on a slow chunk, raise it. A 32 MiB chunk on a slow link needs more than a few seconds. Restart Apache after a change to `httpd.conf`. The `.htaccess` proxy does not need a restart.
+   The `RequestHeader unset` lines drop a host the browser or another proxy already set. mod_proxy then adds it once. Setting `X-Forwarded-Host` yourself makes tusd advertise the host twice and the upload fails. If MAMP's `RequestReadTimeout` gives up on a slow chunk, raise it. A 32 MiB chunk on a slow link needs more than a few seconds. Restart Apache after a change to `httpd.conf`. The `.htaccess` proxy does not need a restart.
 
 5. Run tusd in the foreground and leave that terminal open:
 
@@ -83,8 +83,8 @@ Enable the modules and the proxy. The commented block in `deploy/apache.conf.exa
 ProxyPreserveHost On
 ProxyPass /tus/ http://127.0.0.1:1080/tus/
 ProxyPassReverse /tus/ http://127.0.0.1:1080/tus/
-RequestHeader set X-Forwarded-Proto "https"
-RequestHeader set X-Forwarded-Host "video-manage.tsugi.org"
+RequestHeader unset X-Forwarded-Proto
+RequestHeader unset X-Forwarded-Host
 LimitRequestBody 0
 ProxyTimeout 600
 Timeout 600

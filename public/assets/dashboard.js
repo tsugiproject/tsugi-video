@@ -283,6 +283,7 @@ async function refreshIncoming(){
   if(ticket!==browseTicket) return;
   if(!r.ok)return;
   const data=await r.json();
+  if(ticket!==browseTicket) return;
   showMode(!!data.catalog);
   showCensus(data);
   if(data.folder&&typeof data.folder.path==='string'){

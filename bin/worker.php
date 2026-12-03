@@ -133,21 +133,32 @@ if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
 init_db();
 require_media_mount();
 
-// Claim one queued job. The row lock keeps two workers from taking the same row.
+// Claim one queued job. The named lock is the same one a delete or enqueue holds,
+// so the file cannot disappear between the busy check and this claim. The row
+// lock still keeps two workers from taking the same row.
+if (!job_write_lock(10)) {
+    exit(0);
+}
 $db = db();
-$db->beginTransaction();
 try {
-    $job = $db->query("SELECT * FROM jobs WHERE status='queued' ORDER BY created_at, id LIMIT 1 FOR UPDATE")->fetch();
-    if (!$job) {
+    $db->beginTransaction();
+    try {
+        $job = $db->query("SELECT * FROM jobs WHERE status='queued' ORDER BY created_at, id LIMIT 1 FOR UPDATE")->fetch();
+        if (!$job) {
+            $db->commit();
+            exit(0);
+        }
+        $statement = $db->prepare("UPDATE jobs SET status='processing', stage='probe', progress=1, started_at=CURRENT_TIMESTAMP, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
+        $statement->execute([$job['id']]);
         $db->commit();
-        exit(0);
+    } catch (Throwable $error) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $error;
     }
-    $statement = $db->prepare("UPDATE jobs SET status='processing', stage='probe', progress=1, started_at=CURRENT_TIMESTAMP, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
-    $statement->execute([$job['id']]);
-    $db->commit();
-} catch (Throwable $error) {
-    $db->rollBack();
-    throw $error;
+} finally {
+    job_write_unlock();
 }
 
 $id = $job['id'];

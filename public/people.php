@@ -20,9 +20,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['decision']
         $peopleError = 'The form expired. Try again.';
     } else {
         try {
+            $held = dashboard_return_collection((string) ($_GET['collection'] ?? ''));
+            if ($held === '') {
+                $held = dashboard_selected_collection(dashboard_collection_choices());
+            }
             decide_application((int) ($_POST['id'] ?? 0), (string) $_POST['decision']);
-            $collection = dashboard_return_collection((string) ($_GET['collection'] ?? ''));
-            header('Location: ' . dashboard_href('people', $collection));
+            header('Location: ' . dashboard_href('people', $held));
             exit;
         } catch (Throwable $failure) {
             $peopleError = $failure->getMessage();
