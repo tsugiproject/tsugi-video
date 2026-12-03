@@ -108,17 +108,11 @@ try {
     }
 
     if ($method === 'GET' && preg_match('~^/jobs/([a-f0-9]{64})$~', $path, $matches)) {
-        $job = job_by_id($matches[1]);
-        if (!$job) {
-            fail('Not found', 404);
-        }
-        json_out(public_job($job));
+        json_out(public_job(visible_job($matches[1])));
     }
 
     if ($method === 'GET' && preg_match('~^/jobs/([a-f0-9]{64})/captions$~', $path, $matches)) {
-        if (!job_by_id($matches[1])) {
-            fail('Not found', 404);
-        }
+        visible_job($matches[1]);
         json_out(['tracks' => caption_tracks($matches[1])]);
     }
 
@@ -138,6 +132,7 @@ try {
         if (!is_string($contents)) {
             fail('Could not read upload');
         }
+        visible_job($matches[1]);
         $language = (string) ($_POST['language'] ?? 'en');
         $track = save_caption_track($matches[1], $language, $contents);
         json_out(['track' => $track, 'tracks' => caption_tracks($matches[1])]);
@@ -145,14 +140,13 @@ try {
 
     if ($method === 'DELETE' && preg_match('~^/jobs/([a-f0-9]{64})/captions/([a-z]{2,3})$~', $path, $matches)) {
         check_csrf();
+        visible_job($matches[1]);
         delete_caption_track($matches[1], $matches[2]);
         json_out(['deleted' => $matches[2], 'tracks' => caption_tracks($matches[1])]);
     }
 
     if ($method === 'GET' && preg_match('~^/jobs/([a-f0-9]{64})/log$~', $path, $matches)) {
-        if (!job_by_id($matches[1])) {
-            fail('Not found', 404);
-        }
+        visible_job($matches[1]);
         $log = job_log_path($matches[1]);
         if (!is_file($log)) {
             fail('No log yet', 404);
@@ -220,10 +214,7 @@ try {
     // Drop the files and the queue row. A running worker still owns a processing job.
     if ($method === 'DELETE' && preg_match('~^/jobs/([a-f0-9]{64})$~', $path, $matches)) {
         check_csrf();
-        $job = job_by_id($matches[1]);
-        if (!$job) {
-            fail('Not found', 404);
-        }
+        $job = visible_job($matches[1]);
         if ($job['status'] === 'processing') {
             fail('Cannot delete a job while it is processing', 409);
         }
@@ -234,10 +225,7 @@ try {
     // Retry reruns the whole job. Jobs left in "processing" are not retried here.
     if ($method === 'POST' && preg_match('~^/jobs/([a-f0-9]{64})/retry$~', $path, $matches)) {
         check_csrf();
-        $job = job_by_id($matches[1]);
-        if (!$job) {
-            fail('Not found', 404);
-        }
+        $job = visible_job($matches[1]);
         if ($job['status'] !== 'failed') {
             fail('Only failed jobs can be retried', 409);
         }
@@ -263,6 +251,15 @@ try {
 } catch (Throwable $error) {
     error_log($error);
     fail($error->getMessage(), 500);
+}
+
+function visible_job(string $id): array
+{
+    $job = job_by_id($id);
+    if (!$job || !job_is_visible($job)) {
+        fail('Not found', 404);
+    }
+    return $job;
 }
 
 function inbox_scan_path(string $slug, string $suffix): string
@@ -316,7 +313,8 @@ function inbox_scan_start(string $slug, string $dir): array
     $command = 'nohup ' . escapeshellarg(php_cli_binary())
         . ' ' . escapeshellarg(dirname(__DIR__) . '/bin/start-inbox.php')
         . ' ' . escapeshellarg($dir)
-        . ' --enqueue > ' . escapeshellarg($log) . ' 2>&1 & echo $!';
+        . ' --enqueue ' . escapeshellarg('--collection=' . $slug)
+        . ' > ' . escapeshellarg($log) . ' 2>&1 & echo $!';
     $lines = [];
     exec($command, $lines);
     $pid = (int) trim($lines[0] ?? '');

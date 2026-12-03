@@ -84,7 +84,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $given = (string) ($_POST['password'] ?? '');
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $error = 'Enter an email address';
-        } elseif ($expected === '' || !hash_equals($expected, $given)) {
+        } elseif ($expected === '' || str_starts_with($expected, 'CHANGE_ME') || !hash_equals($expected, $given)) {
             $error = 'Wrong password';
         } else {
             login_user('dev:' . $email, $email, $name === '' ? $email : $name);

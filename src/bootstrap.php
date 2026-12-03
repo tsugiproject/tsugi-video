@@ -533,21 +533,20 @@ function request_is_api(): bool
     return $path === '/api' || str_starts_with($path, '/api/');
 }
 
-// Pages use a session. The API also accepts the bearer token, or Basic auth, as the operator.
+// Pages use a session. API routes also accept the bearer token, or Basic auth, as the operator.
 function admin_auth(): void
 {
     $conf = cfg();
-    $bearer = bearer_token();
-    $bearerOk = $bearer !== '' && hash_equals((string) $conf['api_token'], $bearer);
-    if ($bearerOk) {
-        if (str_starts_with((string) $conf['api_token'], 'CHANGE_ME')) {
-            fail('Change default credentials in config.php', 503);
-        }
-        $GLOBALS['video_operator'] = true;
-        return;
-    }
-
     if (request_is_api()) {
+        $bearer = bearer_token();
+        $bearerOk = $bearer !== '' && hash_equals((string) $conf['api_token'], $bearer);
+        if ($bearerOk) {
+            if (str_starts_with((string) $conf['api_token'], 'CHANGE_ME')) {
+                fail('Change default credentials in config.php', 503);
+            }
+            $GLOBALS['video_operator'] = true;
+            return;
+        }
         [$user, $password] = basic_credentials();
         $basicOk = $user !== null && $password !== null
             && hash_equals((string) $conf['admin_user'], (string) $user)
@@ -990,8 +989,9 @@ function place_collection_file(string $source, string $relative): string
     if ($sourceReal === false || !is_file($sourceReal)) {
         throw new RuntimeException('Could not read source file');
     }
-    $partial = $dest . '.partial';
+    $partial = $dest . '.' . bin2hex(random_bytes(8)) . '.partial';
     if (!copy($sourceReal, $partial)) {
+        @unlink($partial);
         throw new RuntimeException('Could not store collection file');
     }
     if (!rename($partial, $dest)) {
@@ -1216,15 +1216,36 @@ function job_placements(string $id): array
 }
 
 // A job belongs to a collection when a key points at it, or its file sits in that folder.
-function jobs_in_collection_clause(string $collection): array
+function jobs_in_collection_clause(string $collection, string $alias = 'jobs'): array
 {
+    if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $alias)) {
+        throw new InvalidArgumentException('Bad SQL alias');
+    }
     $collection = require_collection($collection);
     $folder = collections_root() . '/' . $collection;
     $real = realpath($folder);
     $prefix = ($real !== false ? $real : $folder) . '/';
-    $like = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $prefix) . '%';
-    $sql = "(EXISTS (SELECT 1 FROM placements p WHERE p.job_id = jobs.id AND p.collection = ?) OR jobs.source_path LIKE ? ESCAPE '\\\\')";
+    $like = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $prefix) . '%';
+    $sql = "(EXISTS (SELECT 1 FROM placements p WHERE p.job_id = {$alias}.id AND p.collection = ?) OR {$alias}.source_path LIKE ? ESCAPE '!')";
     return [$sql, [$collection, $like]];
+}
+
+// A superuser, or the API operator, can see every job. Anyone else needs a key
+// in a collection they own, or a file sitting in one of those folders.
+function job_is_visible(array $job): bool
+{
+    if (actor_is_super()) {
+        return true;
+    }
+    $statement = db()->prepare('SELECT collection FROM placements WHERE job_id = ?');
+    $statement->execute([(string) $job['id']]);
+    foreach ($statement->fetchAll() as $row) {
+        if (collection_is_visible((string) $row['collection'])) {
+            return true;
+        }
+    }
+    $slug = collection_slug_of_path((string) ($job['source_path'] ?? ''));
+    return $slug !== null && collection_is_visible($slug);
 }
 
 function job_counts(string $collection = ''): array
@@ -1305,33 +1326,40 @@ function list_jobs(array $options): array
     $params = [];
     $query = trim((string) ($options['q'] ?? ''));
     if ($query !== '') {
-        $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $query) . '%';
-        $where[] = "(j.id LIKE ? ESCAPE '\\' OR j.title LIKE ? ESCAPE '\\' OR j.original_name LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM placements s WHERE s.job_id = j.id AND (s.collection LIKE ? ESCAPE '\\' OR s.logical_key LIKE ? ESCAPE '\\')))";
+        $like = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $query) . '%';
+        $where[] = "(j.id LIKE ? ESCAPE '!' OR j.title LIKE ? ESCAPE '!' OR j.original_name LIKE ? ESCAPE '!' OR EXISTS (SELECT 1 FROM placements s WHERE s.job_id = j.id AND (s.collection LIKE ? ESCAPE '!' OR s.logical_key LIKE ? ESCAPE '!')))";
         array_push($params, $like, $like, $like, $like, $like);
     }
     $collection = trim((string) ($options['collection'] ?? ''));
-    if ($collection !== '') {
-        $where[] = 'EXISTS (SELECT 1 FROM placements c WHERE c.job_id = j.id AND c.collection = ?)';
-        $params[] = $collection;
-    }
     $visible = visible_collection_slugs();
-    if ($visible !== null) {
-        $empty = [
-            'jobs' => [],
-            'total' => 0,
-            'limit' => $limit,
-            'offset' => $offset,
-        ];
-        if ($visible === [] || ($collection !== '' && !collection_is_visible($collection))) {
+    $empty = [
+        'jobs' => [],
+        'total' => 0,
+        'limit' => $limit,
+        'offset' => $offset,
+    ];
+    if ($collection !== '') {
+        if (!collection_is_visible($collection)) {
             return $empty;
         }
-        if ($collection === '') {
-            $marks = implode(',', array_fill(0, count($visible), '?'));
-            $where[] = "EXISTS (SELECT 1 FROM placements owned WHERE owned.job_id = j.id AND owned.collection IN ($marks))";
-            foreach ($visible as $slug) {
-                $params[] = $slug;
+        [$clause, $extra] = jobs_in_collection_clause($collection, 'j');
+        $where[] = $clause;
+        foreach ($extra as $param) {
+            $params[] = $param;
+        }
+    } elseif ($visible !== null) {
+        if ($visible === []) {
+            return $empty;
+        }
+        $parts = [];
+        foreach ($visible as $slug) {
+            [$clause, $extra] = jobs_in_collection_clause($slug, 'j');
+            $parts[] = $clause;
+            foreach ($extra as $param) {
+                $params[] = $param;
             }
         }
+        $where[] = '(' . implode(' OR ', $parts) . ')';
     }
     $sqlWhere = $where === [] ? '' : 'WHERE ' . implode(' AND ', $where);
 

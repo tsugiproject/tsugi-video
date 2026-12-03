@@ -11,7 +11,7 @@ if (!is_content_id($id)) {
     exit('Not found');
 }
 $job = job_by_id($id);
-if (!$job) {
+if (!$job || !job_is_visible($job)) {
     http_response_code(404);
     exit('Not found');
 }
