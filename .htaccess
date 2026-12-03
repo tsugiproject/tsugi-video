@@ -3,6 +3,17 @@ Options -Indexes
 CGIPassAuth On
 SetEnvIf Authorization "(.+)" HTTP_AUTHORIZATION=$1
 RewriteEngine On
+# The browser posts to /tus/ on this host. tusd listens on 127.0.0.1:1080.
+# ProxyPass is ignored in .htaccess, so this is the proxy. Do not set
+# X-Forwarded-Host here. mod_proxy adds it, and a second copy makes tusd
+# advertise a host like "localhost:8888, localhost:8888". The header lines
+# stay inside the module check so a server without mod_headers still serves
+# the rest of the site.
+<IfModule mod_headers.c>
+RequestHeader unset X-Forwarded-Host
+RequestHeader unset X-Forwarded-Proto
+</IfModule>
+RewriteRule ^tus(?:/.*)?$ http://127.0.0.1:1080%{REQUEST_URI} [P,L,QSA]
 RewriteCond %{HTTP:Authorization} ^(.+)$
 RewriteRule ^ - [E=HTTP_AUTHORIZATION:%1]
 

@@ -1,23 +1,3 @@
-const base=(window.VIDEO_BASE||'').replace(/\/$/,'');
-function api(path){return base+path;}
-function when(value){
- if(!value) return '—';
- const d=new Date(String(value).replace(' ','T')+'Z');
- if(Number.isNaN(d.getTime())) return value;
- const p=n=>String(n).padStart(2,'0');
- return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
-}
-function elapsed(start,end){
- if(!start) return '—';
- const a=new Date(String(start).replace(' ','T')+'Z').getTime();
- const b=end?new Date(String(end).replace(' ','T')+'Z').getTime():Date.now();
- if(Number.isNaN(a)||Number.isNaN(b)) return '—';
- let seconds=Math.max(0,Math.round((b-a)/1000));
- const hours=Math.floor(seconds/3600);seconds%=3600;
- const minutes=Math.floor(seconds/60);seconds%=60;
- const pad=n=>String(n).padStart(2,'0');
- return hours?hours+':'+pad(minutes)+':'+pad(seconds):minutes+':'+pad(seconds);
-}
 function datesCell(j){
  const td=document.createElement('td');td.className='dates';
  for(const [label,value] of [['Uploaded',j.created_at],['Started',j.started_at],['Ended',j.finished_at]]){
@@ -26,30 +6,9 @@ function datesCell(j){
   td.append(line);
  }
  const encode=document.createElement('small');
- encode.append('Encode ', document.createTextNode(elapsed(j.started_at,j.finished_at)));
+ encode.append('Encode ', document.createTextNode(elapsed(j.started_at,j.finished_at)||'—'));
  td.append(encode);
  return td;
-}
-document.querySelectorAll('time[data-utc]').forEach(el=>{el.textContent=when(el.dataset.utc);});
-function copyEmbedButton(url){
- const button=document.createElement('button');
- button.type='button';
- button.className='copy';
- button.dataset.copy=url;
- button.title='Copy embed link';
- button.setAttribute('aria-label','Copy embed link');
- button.innerHTML='<svg class="icon-copy" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5v8A1.5 1.5 0 0 1 11.5 11h-6A1.5 1.5 0 0 1 4 9.5v-8zM5.5 1a.5.5 0 0 0-.5.5v8a.5.5 0 0 0 .5.5h6a.5.5 0 0 0 .5-.5v-8a.5.5 0 0 0-.5-.5h-6z"/><path fill="currentColor" d="M2 4.5A1.5 1.5 0 0 1 3.5 3H4v1h-.5a.5.5 0 0 0-.5.5v8a.5.5 0 0 0 .5.5h6a.5.5 0 0 0 .5-.5V12h1v.5A1.5 1.5 0 0 1 9.5 14h-6A1.5 1.5 0 0 1 2 12.5v-8z"/></svg><svg class="icon-check" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 8.5 6.2 11.5 13 4.5"/></svg>';
- return button;
-}
-function slotLines(td, job){
- for(const slot of job.placements||[]){
-  const small=document.createElement('small');
-  small.className='nowrap';
-  const link=document.createElement('a');
-  link.href=slot.watch_url;link.target='_blank';link.rel='noopener';
-  link.textContent=slot.collection+' / '+slot.logical_key;
-  small.append(link, copyEmbedButton(slot.embed_url));td.append(small);
- }
 }
 function suggest(input, source){
  const list=input.parentElement.querySelector('.suggestions');
@@ -62,19 +21,21 @@ function suggest(input, source){
    const button=document.createElement('button');
    button.type='button';button.textContent=name;
    button.setAttribute('aria-selected',i===active?'true':'false');
-   button.addEventListener('mousedown',event=>{event.preventDefault();input.value=name;close();input.focus();});
+   button.addEventListener('mousedown',event=>{event.preventDefault();input.value=name;input.dispatchEvent(new Event('input'));close();input.focus();});
    li.append(button);list.append(li);
   });
   list.hidden=items.length===0;
  }
  async function load(){
+  const q=input.value.trim();
+  if(q===''){close();return;}
   const token=++request;
-  const next=await source(input.value.trim());
+  const next=await source(q);
   if(token!==request)return;
   items=next;active=0;paint();
  }
  input.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(load,120);});
- input.addEventListener('focus',()=>{clearTimeout(closeTimer);load();});
+ input.addEventListener('focus',()=>{clearTimeout(closeTimer);if(input.value.trim()==='')close();else load();});
  input.addEventListener('keydown',event=>{
   if(list.hidden||!items.length)return;
   if(event.key==='ArrowDown'){event.preventDefault();active=(active+1)%items.length;paint();}
@@ -82,6 +43,7 @@ function suggest(input, source){
   else if(event.key==='Tab'||event.key==='Enter'){
    event.preventDefault();
    input.value=items[active];
+   input.dispatchEvent(new Event('input'));
    close();
    if(event.key==='Tab') input.closest('label').nextElementSibling?.querySelector('input,textarea,select')?.focus();
   }else if(event.key==='Escape') close();
@@ -97,14 +59,28 @@ if(collectionField&&collectionField.tagName==='INPUT'){
   return data.collections||[];
  });
 }
-suggest(document.querySelector('[name=logical_key]'),async q=>{
+async function logicalKeys(q){
  const collection=document.querySelector('[name=collection]').value.trim();
  if(!collection)return [];
  const r=await fetch(api('/api/keys?collection='+encodeURIComponent(collection)+'&q='+encodeURIComponent(q)),{cache:'no-store'});
  if(!r.ok)return [];
  const data=await r.json();
  return data.keys||[];
-});
+}
+function logicalKeyFromPath(path){
+ let relative=String(path||'').replace(/\\/g,'/').replace(/^\/+|\/+$/g,'');
+ const slash=relative.lastIndexOf('/');
+ const dir=slash<0?'':relative.slice(0,slash);
+ let base=slash<0?relative:relative.slice(slash+1);
+ const dot=base.lastIndexOf('.');
+ if(dot>0) base=base.slice(0,dot);
+ const stem=dir?dir+'/'+base:base;
+ return stem.replace(/[^A-Za-z0-9]/g,'_').replace(/^_+|_+$/g,'');
+}
+const logicalKeyField=document.querySelector('[name=logical_key]');
+if(logicalKeyField) suggest(logicalKeyField, logicalKeys);
+const enqueueKeyField=document.getElementById('enqueue-key');
+if(enqueueKeyField) suggest(enqueueKeyField, logicalKeys);
 function showCensus(data){
  const line=document.getElementById('yaml-census');
  if(!line) return;
@@ -117,31 +93,211 @@ function showCensus(data){
  line.textContent=text;
 }
 function showMode(catalog){
+ const yaml=document.getElementById('yaml-mode');
+ const file=document.getElementById('file-mode');
+ const pick=document.getElementById('pick-collection');
+ if(!yaml||!file||!pick) return;
  const chosen=!!(collectionField&&collectionField.value.trim());
- document.getElementById('yaml-mode').hidden=!chosen||!catalog;
- document.getElementById('file-mode').hidden=!chosen||catalog;
- document.getElementById('pick-collection').hidden=chosen;
+ yaml.hidden=!chosen||!catalog;
+ file.hidden=!chosen||catalog;
+ pick.hidden=chosen;
+}
+function sizeLabel(bytes){
+ const n=Number(bytes)||0;
+ if(n<1024) return n+' B';
+ const units=['KB','MB','GB','TB'];
+ let size=n/1024, unit=0;
+ while(size>=1024 && unit<units.length-1){size/=1024;unit++;}
+ return (size>=10?size.toFixed(0):size.toFixed(1))+' '+units[unit];
+}
+let browsePath='';
+let browseCollection='';
+let browseTicket=0;
+function savedFolder(collection){
+ try{
+  const saved=JSON.parse(sessionStorage.getItem('tsugi-video-folder')||'null');
+  if(saved&&saved.collection===collection) return String(saved.path||'');
+ }catch(e){}
+ return '';
+}
+function rememberFolder(){
+ try{sessionStorage.setItem('tsugi-video-folder', JSON.stringify({collection:browseCollection, path:browsePath}));}catch(e){}
+}
+function showCrumb(path, chosen){
+ const crumb=document.getElementById('files-crumb');
+ if(!crumb) return;
+ crumb.hidden=!chosen;
+ crumb.replaceChildren();
+ if(!chosen) return;
+ const parts=String(path||'').split('/').filter(Boolean);
+ let built='';
+ const root=document.createElement(parts.length?'button':'span');
+ root.textContent=selectedCollection()||'Collection';
+ if(parts.length){
+  root.type='button';
+  root.className='crumb-link';
+  root.dataset.browse='';
+ }
+ crumb.append(root);
+ parts.forEach((part, index)=>{
+  built=built?built+'/'+part:part;
+  const sep=document.createElement('span');
+  sep.className='sep';
+  sep.textContent='/';
+  crumb.append(sep);
+  const last=index===parts.length-1;
+  const node=document.createElement(last?'span':'button');
+  node.textContent=part;
+  if(!last){
+   node.type='button';
+   node.className='crumb-link';
+   node.dataset.browse=built;
+  }
+  crumb.append(node);
+ });
+}
+function jobStatusLink(entry){
+ const state=entry.job_state||'';
+ if(state==='completed' && entry.job_id){
+  const params=new URLSearchParams({id:entry.job_id});
+  const collection=selectedCollection();
+  if(collection) params.set('collection', collection);
+  const link=document.createElement('a');
+  link.href=api('/job.php?'+params.toString());
+  link.textContent=entry.job;
+  return link;
+ }
+ if(state==='queued' || state==='processing'){
+  const link=document.createElement('a');
+  const params=new URLSearchParams();
+  const collection=selectedCollection();
+  if(collection) params.set('collection', collection);
+  link.href=api('/jobs.php'+(params.toString()?'?'+params.toString():''));
+  link.textContent=entry.job;
+  return link;
+ }
+ return null;
+}
+function showStored(folder, chosen){
+ const entries=folder&&chosen?(folder.entries||[]):[];
+ const path=folder&&chosen?String(folder.path||''):'';
+ const pick=document.getElementById('files-pick');
+ const empty=document.getElementById('files-empty');
+ const table=document.getElementById('files-table');
+ if(pick) pick.hidden=chosen;
+ showCrumb(path, chosen);
+ if(empty){
+  empty.hidden=!chosen||entries.length>0;
+  empty.textContent=path?'This folder is empty.':'No files in this collection yet.';
+ }
+ if(table) table.hidden=!chosen||entries.length===0;
+ const body=document.getElementById('files');
+ if(!body) return;
+ body.replaceChildren();
+ for(const entry of entries){
+  const tr=document.createElement('tr');
+  const name=document.createElement('td');
+  const size=document.createElement('td');
+  const job=document.createElement('td');
+  const action=document.createElement('td');
+  const button=document.createElement('button');
+  button.type='button';
+  button.textContent='Delete';
+  if(entry.kind==='dir'){
+   const open=document.createElement('button');
+   open.type='button';
+   open.className='folder';
+   open.textContent=entry.name;
+   open.dataset.browse=entry.path;
+   name.append(open);
+   size.textContent='Folder';
+   size.className='muted';
+   if(entry.busy){
+    button.disabled=true;
+    button.title='A job is using a file in this folder';
+   }else{
+    button.dataset.removeFolder=entry.path;
+   }
+  }else{
+   name.textContent=entry.name;
+   size.textContent=sizeLabel(entry.bytes);
+   if(entry.busy){
+    button.disabled=true;
+    button.title='A job is using this file';
+   }else{
+    button.dataset.removeFile=entry.path;
+   }
+  }
+  if(entry.enqueue){
+   const enqueue=document.createElement('button');
+   enqueue.type='button';
+   enqueue.className='texty';
+   enqueue.textContent='Enqueue';
+   if(entry.busy){
+    enqueue.disabled=true;
+    enqueue.title='A job is using this file';
+   }else{
+    enqueue.dataset.enqueue=entry.path;
+    enqueue.dataset.enqueueName=entry.name;
+   }
+   action.append(enqueue,' · ');
+  }
+  if(entry.kind!=='dir'){
+   const link=document.createElement('a');
+   const download=entry.open!=='view';
+   link.href=api('/api/collections/'+encodeURIComponent(selectedCollection())+'/file?path='+encodeURIComponent(entry.path)+(download?'&download=1':''));
+   link.textContent=download?'Download':'View';
+   if(!download){link.target='_blank';link.rel='noopener';}
+   action.append(link,' · ');
+  }
+  if(entry.job){
+   if(entry.job_state) job.className='job job-'+entry.job_state;
+   const jobAnchor=jobStatusLink(entry);
+   if(jobAnchor) job.append(jobAnchor);
+   else job.textContent=entry.job;
+  }
+  action.append(button);
+  tr.append(name,size,job,action);
+  body.append(tr);
+ }
 }
 async function refreshIncoming(){
+ const ticket=++browseTicket;
  try{
   const collection=collectionField?collectionField.value.trim():'';
   if(!collection){
+   if(ticket!==browseTicket) return;
+   browseCollection='';
+   browsePath='';
    showMode(false);
    showCensus(null);
+   showStored(null, false);
    return;
   }
-  const r=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/files'),{cache:'no-store'});
+  if(collection!==browseCollection){
+   browseCollection=collection;
+   browsePath=savedFolder(collection);
+  }
+  const query=browsePath?'?path='+encodeURIComponent(browsePath):'';
+  const r=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/files'+query),{cache:'no-store'});
+  if(ticket!==browseTicket) return;
   if(!r.ok)return;
   const data=await r.json();
+  if(ticket!==browseTicket) return;
   showMode(!!data.catalog);
   showCensus(data);
+  if(data.folder&&typeof data.folder.path==='string'){
+   browsePath=data.folder.path;
+   rememberFolder();
+  }
+  showStored(data.folder, true);
  }catch(e){console.warn('Could not read the collection',e)}
 }
 function selectedCollection(){
  return collectionField?collectionField.value.trim():'';
 }
-async function refresh(){
- refreshIncoming();
+async function refreshJobs(){
+ if(!document.getElementById('jobs')) return;
  try{
   const collection=selectedCollection();
   const query=collection?'&collection='+encodeURIComponent(collection):'';
@@ -162,26 +318,36 @@ async function refresh(){
   const tbody=document.getElementById('jobs');tbody.replaceChildren();
   for(const j of jobs){
    const tr=document.createElement('tr');
-   const a=document.createElement('td');const titleLink=document.createElement('a');titleLink.href=api('/job.php')+'?id='+encodeURIComponent(j.id);titleLink.textContent=j.display_title||j.title;a.append(titleLink);const small=document.createElement('small');small.textContent=j.original_name;a.append(small);const sha=document.createElement('small');sha.className='sha';sha.textContent=j.id;a.append(sha);slotLines(a,j);
+   const kept=collection?'&collection='+encodeURIComponent(collection):'';
+   const a=document.createElement('td');const titleLink=document.createElement('a');titleLink.href=api('/job.php')+'?id='+encodeURIComponent(j.id)+kept;titleLink.textContent=j.display_title||j.title;a.append(titleLink);const small=document.createElement('small');small.textContent=j.original_name;a.append(small);const sha=document.createElement('small');sha.className='sha';sha.textContent=j.id;a.append(sha);slotLines(a,j);
    const b=document.createElement('td');if(j.status==='failed')b.className='status-failed';b.textContent=j.status+' / '+j.stage;if(j.log_line){const line=document.createElement('small');line.className='log-line';line.textContent=j.log_line;b.append(line);}
    const c=document.createElement('td');c.textContent=j.progress.toFixed(1)+'%';const bar=document.createElement('div');bar.className='progress';const fill=document.createElement('span');fill.style.width=j.progress+'%';bar.append(fill);c.append(bar);
    const whenCell=datesCell(j);
    const d=document.createElement('td');
-   if(j.status==='completed'){const watch=document.createElement('a');watch.href=j.watch_url;watch.target='_blank';watch.rel='noopener';watch.textContent='Watch';d.append(watch,' · ');const embed=document.createElement('a');embed.href=j.embed_url;embed.target='_blank';embed.rel='noopener';embed.textContent='Embed';const pair=document.createElement('span');pair.className='nowrap';pair.append(embed,copyEmbedButton(j.embed_url));d.append(pair,' · ');const caps=document.createElement('a');caps.href=api('/captions.php')+'?id='+encodeURIComponent(j.id);caps.textContent='Captions';d.append(caps,' · ');}
-   if(j.status==='failed'){const msg=document.createElement('small');msg.textContent=j.error||'Unknown error';d.append(msg);const retry=document.createElement('button');retry.textContent='Retry';retry.onclick=async()=>{await fetch(api('/api/jobs/'+j.id+'/retry'),{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});refresh()};d.append(retry,' ');}
-   const details=document.createElement('a');details.href=api('/job.php')+'?id='+encodeURIComponent(j.id);details.textContent='Details';d.append(details,' · ');const log=document.createElement('a');log.href=api('/api/jobs/'+j.id+'/log');log.target='_blank';log.rel='noopener';log.textContent='Log';d.append(log);
+   if(j.status==='completed'){const watch=document.createElement('a');watch.href=j.watch_url;watch.target='_blank';watch.rel='noopener';watch.textContent='Watch';d.append(watch,' · ');const embed=document.createElement('a');embed.href=j.embed_url;embed.target='_blank';embed.rel='noopener';embed.textContent='Embed';const pair=document.createElement('span');pair.className='nowrap';pair.append(embed,copyEmbedButton(j.embed_url));d.append(pair,' · ');const caps=document.createElement('a');caps.href=api('/captions.php')+'?id='+encodeURIComponent(j.id)+kept;caps.textContent='Captions';d.append(caps,' · ');}
+   if(j.status==='failed'){const msg=document.createElement('small');msg.textContent=j.error||'Unknown error';d.append(msg);const retry=document.createElement('button');retry.textContent='Retry';retry.onclick=async()=>{await fetch(api('/api/jobs/'+j.id+'/retry'),{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});refreshJobs()};d.append(retry,' ');}
+   const details=document.createElement('a');details.href=api('/job.php')+'?id='+encodeURIComponent(j.id)+kept;details.textContent='Details';d.append(details,' · ');const log=document.createElement('a');log.href=api('/api/jobs/'+j.id+'/log');log.target='_blank';log.rel='noopener';log.textContent='Log';d.append(log);
    if(j.status!=='processing'){d.append(' · ');const del=document.createElement('button');del.textContent='Delete';del.dataset.delete=j.id;del.dataset.title=j.display_title||j.title;d.append(del);}
    tr.append(a,b,c,whenCell,d);tbody.append(tr);
   }
  }catch(e){console.warn('Could not refresh status',e)}
 }
+function refresh(){
+ if(document.getElementById('files')||document.getElementById('yaml-census')) refreshIncoming();
+ if(document.getElementById('jobs')) refreshJobs();
+}
 const form=document.getElementById('upload');
+if(form){
 const fileInput=form.querySelector('input[type=file]');
 const fileName=document.getElementById('file-name');
-fileInput.addEventListener('change',()=>{
- fileName.textContent=fileInput.files[0]?fileInput.files[0].name:'No file chosen';
+if(fileInput) fileInput.addEventListener('change',()=>{
+ const chosen=fileInput.files[0];
+ if(fileName) fileName.textContent=chosen?chosen.name:'No file chosen';
+ uploadDerivedKey=chosen?logicalKeyFromPath(chosen.name):'';
+ if(logicalKeyField) logicalKeyField.placeholder=uploadDerivedKey||'Optional';
+ showDefaultKey(document.getElementById('logical-key-note'), uploadDerivedKey);
+ watchLogicalKey(logicalKeyField, uploadDerivedKey, document.getElementById('logical-key-replace'));
 });
-if(collectionField) collectionField.addEventListener('change',()=>{refresh();});
 const queueYaml=document.getElementById('queue-yaml');
 function scanMessage(text, running){
  if(running) return 'Scanning media.yaml…';
@@ -204,7 +370,7 @@ async function readScan(collection){
  if(!r.ok) throw new Error(data.error||'Could not read the scan');
  return data;
 }
-queueYaml.addEventListener('click',async()=>{
+if(queueYaml) queueYaml.addEventListener('click',async()=>{
  const output=document.getElementById('upload-status');
  const collection=form.collection.value.trim();
  if(!collection){output.textContent='Choose a collection.';return;}
@@ -228,7 +394,8 @@ queueYaml.addEventListener('click',async()=>{
 });
 form.addEventListener('submit',async e=>{
  e.preventDefault();const output=document.getElementById('upload-status');
- if(document.getElementById('file-mode').hidden){return;}
+ if(e.submitter&&e.submitter.closest('#bulk-mode'))return;
+ if(!fileInput||document.getElementById('file-mode').hidden){return;}
  if(!fileInput.files.length){output.textContent='Choose a file to upload.';return;}
  if(!form.collection.value.trim()){output.textContent='Choose a collection.';return;}
  output.textContent='Uploading…';
@@ -248,6 +415,23 @@ form.addEventListener('submit',async e=>{
   refresh();
  }catch(err){output.textContent=err.message;}
 });
+}
+function syncCollectionUrl(){
+ if(!collectionField) return;
+ const url=new URL(location.href);
+ const slug=collectionField.value.trim();
+ if((url.searchParams.get('collection')||'')===slug) return;
+ if(slug) url.searchParams.set('collection', slug);
+ else url.searchParams.delete('collection');
+ history.replaceState(null, '', url);
+}
+if(collectionField){
+ collectionField.addEventListener('change',()=>{
+  syncCollectionUrl();
+  location.assign(location.href);
+ });
+ syncCollectionUrl();
+}
 document.querySelector('main').addEventListener('click', async (event) => {
   const copy = event.target.closest('button[data-copy]');
   if (copy) {
@@ -267,8 +451,49 @@ document.querySelector('main').addEventListener('click', async (event) => {
     }
     return;
   }
+  const enqueueButton = event.target.closest('button[data-enqueue]');
+  if (enqueueButton) {
+    openEnqueue(enqueueButton.dataset.enqueue || '', enqueueButton.dataset.enqueueName || '');
+    return;
+  }
+  const fileButton = event.target.closest('button[data-remove-file],button[data-remove-folder]');
+  if (fileButton) {
+    const folder = fileButton.hasAttribute('data-remove-folder');
+    const path = folder ? fileButton.dataset.removeFolder : fileButton.dataset.removeFile;
+    const collection = selectedCollection();
+    if (!path || !collection) return;
+    const message = folder
+      ? 'Delete the folder "' + path + '" and everything inside it? A published video stays until you delete its job.'
+      : 'Delete "' + path + '" from this collection? A published video that came from it stays until you delete the job.';
+    if (!confirm(message)) return;
+    fileButton.disabled = true;
+    try {
+      const r = await fetch(api('/api/collections/' + encodeURIComponent(collection) + '/files'), {
+        method: 'DELETE',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(folder ? {path, folder: true} : {path}),
+      });
+      const text = await r.text();
+      let data = {};
+      try { data = JSON.parse(text); } catch { throw new Error((text || 'Delete failed').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240)); }
+      if (!r.ok) throw new Error(data.error || 'Delete failed');
+      refresh();
+    } catch (err) {
+      fileButton.disabled = false;
+      alert(err.message);
+    }
+    return;
+  }
+  const opener = event.target.closest('[data-browse]');
+  if (opener) {
+    browsePath = opener.getAttribute('data-browse') || '';
+    browseCollection = selectedCollection();
+    rememberFolder();
+    refreshIncoming();
+    return;
+  }
   const button = event.target.closest('button[data-delete]');
-  if (!button) return;
+  if (!button || button.closest('#panel-library')) return;
   const title = button.dataset.title || 'this video';
   if (!confirm('Delete "' + title + '"? This removes the published video, the job, and any collection key that points at it. The file in the collection stays.')) return;
   button.disabled = true;
@@ -284,4 +509,126 @@ document.querySelector('main').addEventListener('click', async (event) => {
     alert(err.message);
   }
 });
-setInterval(refresh,5000);refresh();
+const enqueueDialog=document.getElementById('enqueue-dialog');
+const enqueueForm=document.getElementById('enqueue-form');
+let enqueuePath='';
+let uploadDerivedKey='';
+let keyWatchTimer=null;
+let keyWatchToken=0;
+function watchLogicalKey(input, derived, note){
+ clearTimeout(keyWatchTimer);
+ const collection=typeof selectedCollection==='function'?selectedCollection():'';
+ const typed=input&&input.value.trim();
+ keyWatchTimer=setTimeout(()=>showLogicalKeyReplacement(note, collection, typed||derived||''), 150);
+}
+async function showLogicalKeyReplacement(note, collection, key){
+ if(!note) return;
+ const token=++keyWatchToken;
+ note.hidden=true;
+ note.replaceChildren();
+ if(!collection||!key) return;
+ try{
+  const r=await fetch(api('/api/keys?collection='+encodeURIComponent(collection)+'&key='+encodeURIComponent(key)),{cache:'no-store'});
+  if(!r.ok||token!==keyWatchToken) return;
+  const data=await r.json();
+  const place=data.placement;
+  if(token!==keyWatchToken||!place) return;
+  const title=place.display_title||place.title||'the current video';
+  note.append('This logical key already points at '+title+'. Queuing this file will replace the video under ');
+  const code=document.createElement('code');
+  code.textContent=place.logical_key||key;
+  note.append(code, '.');
+  note.hidden=false;
+ }catch(e){}
+}
+function showDefaultKey(note, key){
+ if(!note) return;
+ note.replaceChildren();
+ if(!key){
+  note.textContent='Choose a file. If you leave the logical key blank, we\'ll make one from its name.';
+  return;
+ }
+ note.append('If you leave the logical key blank, we\'ll use ');
+ const code=document.createElement('code');
+ code.textContent=key;
+ note.append(code, '.');
+}
+function openEnqueue(path, name){
+ enqueuePath=path;
+ const label=document.getElementById('enqueue-file');
+ const key=document.getElementById('enqueue-key');
+ const captions=document.getElementById('enqueue-captions');
+ const error=document.getElementById('enqueue-error');
+ if(label) label.textContent=name||path;
+ const derived=logicalKeyFromPath(path);
+ if(key){key.value='';key.placeholder=derived||'Optional';}
+ const note=document.getElementById('enqueue-key-note');
+ if(derived) showDefaultKey(note, derived);
+ else if(note) note.textContent='Type a logical key. This file name cannot be turned into one.';
+ watchLogicalKey(key, derived, document.getElementById('enqueue-key-replace'));
+ if(captions) captions.checked=true;
+ if(error){error.hidden=true;error.textContent='';}
+ if(enqueueDialog) enqueueDialog.showModal();
+ if(key) key.focus();
+}
+const enqueueKeyInput=document.getElementById('enqueue-key');
+if(enqueueKeyInput) enqueueKeyInput.addEventListener('input',()=>watchLogicalKey(enqueueKeyInput, logicalKeyFromPath(enqueuePath), document.getElementById('enqueue-key-replace')));
+if(logicalKeyField) logicalKeyField.addEventListener('input',()=>watchLogicalKey(logicalKeyField, uploadDerivedKey, document.getElementById('logical-key-replace')));
+const enqueueCancel=document.getElementById('enqueue-cancel');
+if(enqueueCancel&&enqueueDialog) enqueueCancel.addEventListener('click', ()=>enqueueDialog.close());
+if(enqueueForm) enqueueForm.addEventListener('submit', async (event)=>{
+ event.preventDefault();
+ const collection=selectedCollection();
+ const key=document.getElementById('enqueue-key');
+ const captions=document.getElementById('enqueue-captions');
+ const error=document.getElementById('enqueue-error');
+ const submit=enqueueForm.querySelector('button[type=submit]');
+ if(!collection||!enqueuePath) return;
+ if(submit) submit.disabled=true;
+ try{
+  const r=await fetch(api('/api/jobs'),{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({
+    collection,
+    source:enqueuePath,
+    logical_key:key?key.value.trim():'',
+    captions:!captions||captions.checked,
+   }),
+  });
+  const text=await r.text();
+  let data={};
+  try{data=JSON.parse(text);}catch{throw new Error((text||'Could not enqueue').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,240));}
+  if(!r.ok) throw new Error(data.error||'Could not enqueue');
+  const placed=(data.placements||[])[0];
+  const used=(key&&key.value.trim())||(placed?placed.logical_key:'');
+  const where=used?used+' ':'';
+  const verb=data.status==='completed'?'Already available':data.status==='queued'?'Queued':'Saved';
+  const statusLine=document.getElementById('files-status');
+  if(statusLine) statusLine.textContent=verb+' '+(where||'')+(data.display_title||enqueuePath);
+  if(enqueueDialog) enqueueDialog.close();
+  refresh();
+ }catch(err){
+  if(error){error.hidden=false;error.textContent=err.message;}
+ }finally{
+  if(submit) submit.disabled=false;
+ }
+});
+document.addEventListener('collection-changed', () => { if(document.getElementById('files')) refreshIncoming(); });
+const tablist=document.querySelector('.tablist');
+if(tablist){
+ tablist.addEventListener('keydown', event=>{
+  if(!['ArrowRight','ArrowLeft','Home','End'].includes(event.key)) return;
+  const tabs=[...tablist.querySelectorAll('[role=tab]')];
+  const current=tabs.findIndex(tab=>tab.getAttribute('aria-selected')==='true');
+  let next=current<0?0:current;
+  if(event.key==='ArrowRight') next=(next+1)%tabs.length;
+  else if(event.key==='ArrowLeft') next=(next-1+tabs.length)%tabs.length;
+  else if(event.key==='Home') next=0;
+  else next=tabs.length-1;
+  event.preventDefault();
+  location.assign(tabs[next].href);
+ });
+}
+if(document.getElementById('files')) refreshIncoming();
+if(document.getElementById('jobs')){refreshJobs();setInterval(refreshJobs,5000);}

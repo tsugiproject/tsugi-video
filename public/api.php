@@ -3,10 +3,15 @@
 
 require_once dirname(__DIR__) . '/src/bootstrap.php';
 
-admin_auth();
-
 $method = $_SERVER['REQUEST_METHOD'];
 $path = preg_replace('~^/api~', '', request_path());
+
+// tusd on this machine, not a browser. The handler rejects every other caller.
+if ($method === 'POST' && $path === '/tus/hook') {
+    tus_hook();
+}
+
+admin_auth();
 
 try {
     if ($method === 'GET' && $path === '/jobs') {
@@ -47,9 +52,29 @@ try {
         $catalog = collection_has_catalog($matches[1]);
         json_out([
             'files' => list_collection_files($matches[1]),
+            'stored' => collection_stored_files($matches[1]),
+            'folder' => collection_folder($matches[1], (string) ($_GET['path'] ?? '')),
             'catalog' => $catalog,
             'census' => $catalog ? collection_catalog_census($matches[1]) : null,
         ]);
+    }
+
+    // A text file is shown. A video is downloaded. The path cannot leave the collection.
+    if ($method === 'GET' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/file$~', $path, $matches)) {
+        send_collection_file($matches[1], (string) ($_GET['path'] ?? ''), ($_GET['download'] ?? '') === '1');
+    }
+
+    // Remove a file from the collection folder. The published video stays.
+    if ($method === 'DELETE' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/files$~', $path, $matches)) {
+        check_csrf();
+        $data = json_decode(file_get_contents('php://input'), true);
+        if (!is_array($data)) {
+            fail('Invalid JSON');
+        }
+        $deleted = !empty($data['folder'])
+            ? delete_collection_folder($matches[1], (string) ($data['path'] ?? ''))
+            : delete_collection_file($matches[1], (string) ($data['path'] ?? ''));
+        json_out(['deleted' => $deleted]);
     }
 
     // Store a video in the collection and leave it there. It shows up as a new
@@ -81,6 +106,16 @@ try {
         ], 201);
     }
 
+    // A short-lived token for the collection the signed-in person already picked.
+    // The browser never sends a destination directory.
+    if ($method === 'POST' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/uploads/session$~', $path, $matches)) {
+        check_csrf();
+        if (!tus_enabled()) {
+            fail('Browser upload is disabled', 404);
+        }
+        json_out(tus_session($matches[1]));
+    }
+
     // The scan hashes every video that is present. That can take longer than the
     // web server is willing to wait, so it runs in the background and the page polls.
     if ($method === 'GET' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/queue$~', $path, $matches)) {
@@ -101,6 +136,24 @@ try {
             fail('Not found', 404);
         }
         json_out($collection);
+    }
+
+    if ($method === 'GET' && $path === '/keys' && isset($_GET['key'])) {
+        $collection = trim((string) ($_GET['collection'] ?? ''));
+        $key = trim((string) $_GET['key']);
+        $job = ($collection !== '' && $key !== '' && collection_is_visible($collection))
+            ? placement_job($collection, $key)
+            : null;
+        if (!$job || !job_is_visible($job)) {
+            json_out(['placement' => null]);
+        }
+        json_out(['placement' => [
+            'id' => $job['id'],
+            'logical_key' => $job['logical_key'],
+            'title' => $job['title'],
+            'display_title' => display_title($job),
+            'status' => $job['status'],
+        ]]);
     }
 
     if ($method === 'GET' && $path === '/keys') {
@@ -166,13 +219,16 @@ try {
         }
         $collection = trim((string) ($data['collection'] ?? ''));
         $key = trim((string) ($data['logical_key'] ?? ''));
-        require_placement_pair($collection, $key);
         if ($collection === '') {
             fail('Choose a collection');
         }
         $collection = require_collection($collection);
         $relative = collections_relative((string) ($data['source'] ?? ''));
         $file = collection_source_file($collection, $relative);
+        if ($key === '') {
+            $key = logical_key_for_enqueue($collection, $relative);
+        }
+        require_placement_pair($collection, $key);
         $title = trim((string) ($data['title'] ?? ''));
         if ($title === '') {
             $named = collection_catalog_meta(ensure_collection_dir($collection));
@@ -181,8 +237,7 @@ try {
         if ($title === '') {
             $title = basename($relative);
         }
-        $job = create_job($file, $relative, $title, (bool) ($data['captions'] ?? true));
-        json_out(placed_job($job, $collection, $key), 201);
+        json_out(enqueue_file($file, $relative, $title, (bool) ($data['captions'] ?? true), null, $collection, $key), 201);
     }
 
     if ($method === 'POST' && $path === '/uploads') {
@@ -201,14 +256,17 @@ try {
         $title = trim((string) ($_POST['title'] ?? '')) ?: $name;
         $collection = trim((string) ($_POST['collection'] ?? ''));
         $key = trim((string) ($_POST['logical_key'] ?? ''));
-        require_placement_pair($collection, $key);
         if ($collection === '') {
             fail('Choose a collection');
         }
         $collection = require_collection($collection);
-        $stored = place_collection_file($file['tmp_name'], $collection . '/' . collections_relative($name));
-        $job = create_job($stored, $name, $title, isset($_POST['captions']));
-        json_out(placed_job($job, $collection, $key), 201);
+        $storedName = collections_relative($name);
+        if ($key === '') {
+            $key = logical_key_for_enqueue($collection, $storedName);
+        }
+        require_placement_pair($collection, $key);
+        $stored = place_collection_file($file['tmp_name'], $collection . '/' . $storedName);
+        json_out(enqueue_file($stored, $name, $title, isset($_POST['captions']), null, $collection, $key), 201);
     }
 
     // Drop the files and the queue row. A running worker still owns a processing job.
@@ -229,8 +287,19 @@ try {
         if ($job['status'] !== 'failed') {
             fail('Only failed jobs can be retried', 409);
         }
-        $statement = db()->prepare("UPDATE jobs SET status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
-        $statement->execute([$matches[1]]);
+        with_job_lock(function () use ($matches): void {
+            db_atomic(function () use ($matches): void {
+                $current = job_by_id($matches[1]);
+                if ($current === null) {
+                    throw new InvalidArgumentException('Not found');
+                }
+                if ($current['status'] !== 'failed') {
+                    throw new ConflictException('Only failed jobs can be retried');
+                }
+                $statement = db()->prepare("UPDATE jobs SET status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
+                $statement->execute([$matches[1]]);
+            });
+        });
         start_worker();
         json_out(public_job(job_by_id($matches[1])));
     }

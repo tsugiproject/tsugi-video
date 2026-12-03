@@ -477,6 +477,17 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         }
         $key = scalar_text($entry['logical_key'] ?? '');
         $collection = scalar_text($entry['collection'] ?? '');
+        // A key in media.yaml wins. A blank key uses the path under the collection,
+        // so week1/intro.mp4 becomes week1_intro. The yaml-relative name is only
+        // used when the file is still outside the collection and will be copied in.
+        if ($key === '' && ($collection !== '' || collection_slug_of_path($path) !== null)) {
+            $stored = collection_relative_of_file($path);
+            try {
+                $key = logical_key_from_path($stored ?? $relative);
+            } catch (InvalidArgumentException $error) {
+                out('WARN  ' . $relative . ' logical key skipped: ' . $error->getMessage());
+            }
+        }
         // A media.yaml inside a collection folder does not have to repeat the collection name.
         if ($collection === '' && $key !== '') {
             $inside = collection_slug_of_path($path);
@@ -498,7 +509,7 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
             $totals['skipped']++;
             continue;
         }
-        // A collection with no logical key still chooses the destination. It does not get a key.
+        // A key from media.yaml wins. A blank key was already filled from the file path.
         $assign = $place && $key !== '';
 
         $existing = job_by_id($hash);
@@ -546,17 +557,16 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         }
 
         $collectionsRel = $place ? $collection . '/' . $relative : null;
-        $job = create_job($path, $relative, $title, true, $collectionsRel);
-        store_job_description($job['id'], $description);
-        store_job_tags($job['id'], $tags);
-        if ($assign) {
-            $moved = assign_placement($job['id'], $collection, $key);
-            if ($moved['replaced']) {
-                out('place ' . $moved['collection'] . '/' . $moved['logical_key'] . ' now points at this video');
-            }
+        $queuedJob = enqueue_job_row($path, $relative, $title, true, $collectionsRel, $assign ? $collection : '', $assign ? $key : '');
+        $job = $queuedJob['job'];
+        store_job_description((string) $job['id'], $description);
+        store_job_tags((string) $job['id'], $tags);
+        $moved = $queuedJob['placement'];
+        if ($moved !== null && $moved['replaced']) {
+            out('place ' . $moved['collection'] . '/' . $moved['logical_key'] . ' now points at this video');
         }
         if ((string) $job['status'] === 'queued') {
-            store_caption_context($job['id'], $prompt, $rulesText);
+            store_caption_context((string) $job['id'], $prompt, $rulesText);
             $queuedNow++;
             $totals['queued']++;
             out('queue ' . $slot . $job['id'] . '  ' . $relative);

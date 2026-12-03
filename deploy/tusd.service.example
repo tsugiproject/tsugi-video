@@ -1,0 +1,23 @@
+# Folder uploads. tusd and Apache should be the same user so either can move a
+# finished file out of staging. www-data already reads config.php.
+#   sudo cp deploy/tusd.service.example /etc/systemd/system/tusd.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now tusd
+# Adjust the paths, then `systemctl status tusd`.
+
+[Unit]
+Description=tus upload server for video collections
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/video-server
+ExecStart=/usr/bin/php /var/www/video-server/bin/tusd.php
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

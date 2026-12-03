@@ -23,4 +23,45 @@
 .playlist-sub{display:block;margin-top:2px;color:#aaa;font-size:.8rem}
 .playlist-page a{color:#8ec8f0}
 @media(max-width:960px){.playlist-layout{grid-template-columns:1fr;padding:0 0 24px}.playlist-frame,.playlist-panel{border-radius:0}.playlist-panel{max-height:none;border-left:0;border-right:0}.playlist-now{padding:0 12px}}
-#yaml-mode,#file-mode,#pick-collection,#upload-status{width:100%}
+#yaml-mode,#file-mode,#pick-collection,#upload-status,#bulk-mode,#files-mode{width:100%}
+#bulk-mode[hidden],#files-mode[hidden],.tabpanel[hidden]{display:none}
+#uppy{margin-top:8px}
+#bulk-clear{margin-top:8px}
+#bulk-clear[hidden]{display:none}
+.workspace{padding:0;overflow:hidden}
+.collection-bar{padding:12px 24px 14px;border-bottom:1px solid #e0e6ed}
+.collection-bar select{min-width:16rem;font-size:1rem}
+.tablist{display:flex;flex-wrap:wrap;gap:4px;padding:16px 16px 0;border-bottom:1px solid #e0e6ed}
+.workspace:has(.collection-bar) .tablist{border-bottom:0}
+.tablist button,.tablist a{background:transparent;color:#637184;border:0;border-bottom:2px solid transparent;border-radius:0;padding:10px 14px;margin-bottom:-1px;font:inherit;font-weight:600;text-decoration:none}
+.tablist button:hover,.tablist a:hover{color:#125b8f}
+.tablist button[aria-selected=true],.tablist a[aria-selected=true]{color:#125b8f;border-bottom-color:#176b9b;background:transparent}
+.tabpanel{padding:20px 24px 24px}
+.tabpanel .stats{margin:0 0 16px}
+#jobs-note{margin-top:0}
+.crumb{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 12px}
+.crumb .sep{color:#637184}
+button.crumb-link,button.folder{background:transparent;color:#125b8f;border:0;border-radius:0;padding:0;font:inherit;text-align:left}
+button.folder{font-weight:600}
+button.crumb-link:hover,button.folder:hover{text-decoration:underline}
+td.job{white-space:nowrap;font-size:.85rem}
+td.job a{color:inherit}
+td.job a:hover{text-decoration:underline}
+td.job-none{color:#637184}
+td.job-queued,td.job-processing{color:#176b9b}
+td.job-completed,td.job-jobs{color:#1a7f37}
+td.job-changed{color:#9a6700}
+td.job-failed{color:#b42318}
+.file-actions{white-space:nowrap}
+.file-actions a{margin-right:2px}
+.file-actions button.texty{padding:4px 10px}
+#enqueue-dialog{border:1px solid #e0e6ed;border-radius:12px;padding:20px;max-width:28rem;width:calc(100% - 32px)}
+#enqueue-dialog::backdrop{background:rgba(16,24,40,.35)}
+#enqueue-dialog h3{margin:0 0 8px;font-size:1.05rem}
+#enqueue-dialog .suggest{margin:12px 0}
+#enqueue-dialog .suggestions{position:static;margin-top:6px;box-shadow:none}
+#enqueue-dialog .note{width:100%;margin:0}
+#enqueue-dialog .form-row{margin-top:14px}
+#enqueue-error:not([hidden]){display:block;margin:8px 0 0}
+.key-replace{color:#9a6700;margin:8px 0 0}
+.key-replace[hidden]{display:none}

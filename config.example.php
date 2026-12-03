@@ -44,5 +44,19 @@ return [
     ],
     'captions' => ['enabled' => true, 'threads' => 2, 'language' => 'en'],
     'uploads' => ['max_bytes' => 5 * 1024 * 1024 * 1024],
+    // Folder uploads from the dashboard. Off until tusd is running behind Apache.
+    // Staging stays next to collections, on the same disk, and never inside one.
+    'tus' => [
+        'enabled' => false,
+        'listen' => '127.0.0.1:1080', // tusd binds here; the browser talks to Apache
+        'binary' => '', // empty uses var/tusd/tusd from bin/install-tusd.sh, then PATH
+        'staging' => '', // empty uses {storage}/tus-staging
+        'chunk_bytes' => 32 * 1024 * 1024,
+        'concurrent' => 3,
+        'max_bytes' => 0, // 0 uses uploads.max_bytes
+        'partial_hours' => 168, // unfinished tusd files older than this are deleted
+        'hook_url' => '', // empty calls 127.0.0.1 on the port from base_url
+        'public_path' => '', // empty is {base_url path}/tus/
+    ],
     'analytics' => ['enabled' => false], // reserved; MVP performs no playback tracking
 ];

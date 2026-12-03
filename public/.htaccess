@@ -1,4 +1,6 @@
 Options -Indexes
+# Browsers refuse a module script that is not served as JavaScript. Uppy is .mjs.
+AddType application/javascript .mjs
 # MAMP serves PHP through mod_fastcgi, which does not populate PHP_AUTH_*.
 CGIPassAuth On
 SetEnvIf Authorization "(.+)" HTTP_AUTHORIZATION=$1
