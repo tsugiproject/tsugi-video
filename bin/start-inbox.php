@@ -29,13 +29,20 @@ the videos that file names (paths are relative to the media.yaml folder,
 including subfolders), a whisper vocabulary file, and a whisper replacements
 file. A media.yaml one folder down is a separate course.
 
-A run only reports what it would queue. Pass --enqueue to copy videos and
-change the queue.
+A run only reports what it would queue. Pass --enqueue to queue videos.
+A file already under {storage}/collections is encoded from that path. A file
+outside collections, with a collection name, is copied to
+collections/{collection}/{relative path} and encoded from there.
 
   PATH           Drop folder for this run. Omit it to use paths.inbox in config.php
-  --enqueue      Copy new videos into storage and queue them
+  --enqueue      Store new videos in collections and queue them
   --dry-run      Report only. This is already the default
   --limit N      Queue at most N new videos (0 means no limit)
+  --collection=NAME
+                 Only place keys in this collection. --collection NAME is the
+                 same. Entries that name another collection are skipped. The
+                 dashboard passes this. A hand-run scan does not, and may place
+                 keys where the yaml says.
 
 TXT;
 }
@@ -49,6 +56,7 @@ function parse_inbox_args(array $argv): array
     $sawApply = false;
     $limit = 0;
     $help = false;
+    $onlyCollection = null;
     $args = array_slice($argv, 1);
     $count = count($args);
     for ($index = 0; $index < $count; $index++) {
@@ -72,6 +80,18 @@ function parse_inbox_args(array $argv): array
         }
         if ($arg === '--enqueue') {
             $sawApply = true;
+            continue;
+        }
+        if ($arg === '--collection') {
+            $value = $args[$index + 1] ?? null;
+            if (!is_string($value) || $value === '' || str_starts_with($value, '-')) {
+                throw new InvalidArgumentException('--collection needs a value');
+            }
+            $index++;
+            if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $value)) {
+                throw new InvalidArgumentException('--collection must be a collection name');
+            }
+            $onlyCollection = $value;
             continue;
         }
         if ($arg === '--limit' || $arg === '--inbox') {
@@ -106,6 +126,14 @@ function parse_inbox_args(array $argv): array
             $flagPath = $value;
             continue;
         }
+        if (str_starts_with($arg, '--collection=')) {
+            $value = substr($arg, strlen('--collection='));
+            if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $value)) {
+                throw new InvalidArgumentException('--collection must be a collection name');
+            }
+            $onlyCollection = $value;
+            continue;
+        }
         if (str_starts_with($arg, '-')) {
             throw new InvalidArgumentException('Unknown option: ' . $arg);
         }
@@ -125,6 +153,7 @@ function parse_inbox_args(array $argv): array
         'dry' => !$sawApply,
         'limit' => $limit,
         'help' => $help,
+        'collection' => $onlyCollection,
     ];
 }
 
@@ -145,9 +174,9 @@ function inbox_directory(string $given): string
 
 function prepare_database_dir(): void
 {
-    $dir = dirname(pathof('database'));
+    $dir = dirname(pathof('lock_file'));
     if ($dir === '' || $dir === '.') {
-        throw new RuntimeException('Database path is missing');
+        throw new RuntimeException('Lock file path is missing');
     }
     if (!is_dir($dir) && !mkdir($dir, 0770, true) && !is_dir($dir)) {
         throw new RuntimeException('Could not create ' . $dir);
@@ -157,7 +186,7 @@ function prepare_database_dir(): void
 /** @return resource */
 function hold_inbox_lock()
 {
-    $handle = fopen(dirname(pathof('database')) . '/inbox.lock', 'c');
+    $handle = fopen(dirname(pathof('lock_file')) . '/inbox.lock', 'c');
     if (!$handle || !flock($handle, LOCK_EX | LOCK_NB)) {
         fwrite(STDERR, "Another start-inbox is already running.\n");
         exit(0);
@@ -317,7 +346,7 @@ function resolve_inbox_video(string $inbox, string $courseDir, string $relative)
 /**
  * @param array{queued:int,queued_status:int,processing:int,completed:int,failed:int,missing:int,mismatch:int,unsafe:int,skipped:int} $totals
  */
-function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, array &$totals, int &$queuedNow): bool
+function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, array &$totals, int &$queuedNow, ?string $onlyCollection): bool
 {
     if ($limit > 0 && $totals['queued'] >= $limit) {
         return true;
@@ -446,8 +475,15 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         if ($tagList !== []) {
             out('      tags ' . implode(', ', $tagList));
         }
-        $collection = scalar_text($entry['collection'] ?? '');
         $key = scalar_text($entry['logical_key'] ?? '');
+        $collection = scalar_text($entry['collection'] ?? '');
+        // A media.yaml inside a collection folder does not have to repeat the collection name.
+        if ($collection === '' && $key !== '') {
+            $inside = collection_slug_of_path($path);
+            if ($inside !== null) {
+                $collection = $inside;
+            }
+        }
         $place = false;
         if ($collection !== '' || $key !== '') {
             try {
@@ -457,6 +493,13 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                 out('WARN  ' . $relative . ' placement skipped: ' . $error->getMessage());
             }
         }
+        if ($onlyCollection !== null && $collection !== '' && strcasecmp($collection, $onlyCollection) !== 0) {
+            out('skip  other collection  ' . $relative);
+            $totals['skipped']++;
+            continue;
+        }
+        // A collection with no logical key still chooses the destination. It does not get a key.
+        $assign = $place && $key !== '';
 
         $existing = job_by_id($hash);
         if ($existing) {
@@ -471,7 +514,7 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                 store_job_tags($hash, $tags);
             }
             if ($status === 'queued' || $status === 'processing' || $status === 'completed') {
-                if ($place && !$dry) {
+                if ($assign && !$dry) {
                     $moved = assign_placement($hash, $collection, $key);
                     if ($moved['replaced']) {
                         out('place ' . $moved['collection'] . '/' . $moved['logical_key'] . ' now points at this video');
@@ -488,6 +531,12 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
             }
         }
 
+        if (!$place && collection_slug_of_path($path) === null) {
+            out('skip  no collection  ' . $relative);
+            $totals['skipped']++;
+            continue;
+        }
+
         $slot = $place ? $collection . '/' . $key . '  ' : '';
         if ($dry) {
             $totals['queued']++;
@@ -496,10 +545,11 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
             continue;
         }
 
-        $job = create_job($path, $relative, $title, true);
+        $collectionsRel = $place ? $collection . '/' . $relative : null;
+        $job = create_job($path, $relative, $title, true, $collectionsRel);
         store_job_description($job['id'], $description);
         store_job_tags($job['id'], $tags);
-        if ($place) {
+        if ($assign) {
             $moved = assign_placement($job['id'], $collection, $key);
             if ($moved['replaced']) {
                 out('place ' . $moved['collection'] . '/' . $moved['logical_key'] . ' now points at this video');
@@ -520,7 +570,8 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
 }
 
 try {
-    $parsed = parse_inbox_args($argv);
+    $cliArgs = $_SERVER['argv'] ?? [];
+    $parsed = parse_inbox_args(is_array($cliArgs) ? $cliArgs : []);
 } catch (InvalidArgumentException $error) {
     fwrite(STDERR, $error->getMessage() . "\n");
     exit(1);
@@ -573,7 +624,7 @@ try {
         if ($stopped) {
             break;
         }
-        $stopped = ingest_catalog($inbox, $catalog, $dry, $limit, $totals, $queuedNow);
+        $stopped = ingest_catalog($inbox, $catalog, $dry, $limit, $totals, $queuedNow, $parsed['collection']);
     }
 
     out('');

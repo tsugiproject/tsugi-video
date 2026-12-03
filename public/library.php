@@ -17,7 +17,7 @@ admin_auth();
 <main>
     <header>
         <h1>Library</h1>
-        <span class="muted"><a href="<?= e(url_path('/')) ?>">Dashboard</a> · <a href="<?= e(url_path('/api-docs.php')) ?>">API</a></span>
+        <span class="muted"><a href="<?= e(url_path('/')) ?>">Dashboard</a> · <a href="<?= e(url_path('/api-docs.php')) ?>">API</a> · <?= account_nav() ?></span>
     </header>
 
     <section>

@@ -133,11 +133,11 @@ if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
 init_db();
 require_media_mount();
 
-// Claim one queued job. BEGIN IMMEDIATE locks the SQLite write so two workers cannot take the same row.
+// Claim one queued job. The row lock keeps two workers from taking the same row.
 $db = db();
-$db->exec('BEGIN IMMEDIATE');
+$db->beginTransaction();
 try {
-    $job = $db->query("SELECT * FROM jobs WHERE status='queued' ORDER BY created_at, id LIMIT 1")->fetch();
+    $job = $db->query("SELECT * FROM jobs WHERE status='queued' ORDER BY created_at, id LIMIT 1 FOR UPDATE")->fetch();
     if (!$job) {
         $db->commit();
         exit(0);
@@ -167,6 +167,13 @@ try {
     // This run's log. The next process sets its own path after it claims a job.
     $log = job_log_path($id);
     logmsg('--- run started: ' . $job['original_name'] . ' ---');
+    if (!is_file($job['source_path'])) {
+        throw new RuntimeException('Source file is missing. Published files were left in place');
+    }
+    $actual = hash_file('sha256', $job['source_path']);
+    if ($actual !== $id) {
+        throw new RuntimeException('Source file no longer matches this job. Published files were left in place');
+    }
     $probe = probe($job['source_path']);
     $duration = (float) ($probe['format']['duration'] ?? 0);
     if ($duration <= 0) {

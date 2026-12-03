@@ -5,10 +5,18 @@ require_once dirname(__DIR__) . '/src/bootstrap.php';
 
 admin_auth();
 
-$queue = dashboard_jobs();
+$viewer = current_user();
+$collectionChoices = ($viewer && !actor_is_super())
+    ? array_column(user_collections((int) $viewer['id']), 'slug')
+    : array_column(db()->query('SELECT slug FROM collections ORDER BY slug')->fetchAll(), 'slug');
+$incomingCollection = count($collectionChoices) === 1 ? (string) $collectionChoices[0] : '';
+$queue = dashboard_jobs($incomingCollection);
 $jobs = $queue['jobs'];
-$counts = job_counts();
-$incoming = list_import_files();
+$counts = $incomingCollection === ''
+    ? ['queued' => 0, 'processing' => 0, 'completed' => 0, 'failed' => 0]
+    : job_counts($incomingCollection);
+$catalog = $incomingCollection !== '' && collection_has_catalog($incomingCollection);
+$census = $catalog ? collection_catalog_census($incomingCollection) : null;
 ?>
 <!doctype html>
 <html lang="en">
@@ -22,9 +30,33 @@ $incoming = list_import_files();
 <main>
     <header>
         <h1>Video Server</h1>
-        <span class="muted"><?= e(public_base_url()) ?> · <a href="<?= e(url_path('/library.php')) ?>">Library</a> · <a href="<?= e(url_path('/api-docs.php')) ?>">API</a></span>
+        <span class="muted"><?= e(public_base_url()) ?> · <a href="<?= e(url_path('/library.php')) ?>">Library</a> · <a href="<?= e(url_path('/api-docs.php')) ?>">API</a> · <?= account_nav() ?></span>
         <p class="muted sysinfo"><?= e(server_summary()) ?></p>
     </header>
+
+    <?php if (actor_is_super()): ?>
+        <section>
+            <h2>People</h2>
+            <p class="muted">Each person can own more than one collection. Approve a request on <a href="<?= e(url_path('/approvals.php')) ?>">People</a>.</p>
+            <?php $people = people_directory(); ?>
+            <?php if ($people === []): ?>
+                <p class="muted">Nobody has signed in yet.</p>
+            <?php else: ?>
+                <table>
+                    <thead><tr><th>Person</th><th>Collections</th><th>Waiting</th></tr></thead>
+                    <tbody>
+                        <?php foreach ($people as $person): ?>
+                            <tr>
+                                <td><?= e((string) $person['email']) ?><?php if ((int) $person['is_super'] === 1): ?> <small>superuser</small><?php endif; ?></td>
+                                <td><?php if ($person['collections'] === []): ?><span class="muted">None</span><?php else: ?><?php foreach ($person['collections'] as $slug): ?><code><?= e($slug) ?></code> <?php endforeach; ?><?php endif; ?></td>
+                                <td><?php if ($person['pending'] === []): ?><span class="muted">—</span><?php else: ?><?php foreach ($person['pending'] as $request): ?><code><?= e((string) $request['slug']) ?></code> <?php endforeach; ?><?php endif; ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            <?php endif; ?>
+        </section>
+    <?php endif; ?>
 
     <section class="stats">
         <?php foreach ($counts as $name => $count): ?>
@@ -36,45 +68,54 @@ $incoming = list_import_files();
     </section>
 
     <section>
-        <h2>Add a video</h2>
+        <h2>Collection</h2>
         <form id="upload" enctype="multipart/form-data">
             <div class="form-row">
-                <label class="browse">Browse
-                    <input type="file" name="file" accept="video/*">
-                </label>
-                <span id="file-name" class="muted">No file chosen</span>
-                <label>Incoming file
-                    <select id="incoming" name="incoming">
-                        <option value=""><?= $incoming ? 'Choose a file already on the server' : 'No files in the incoming folder' ?></option>
-                        <?php foreach ($incoming as $file): ?>
-                            <option value="<?= e($file['path']) ?>"><?= e($file['label']) ?></option>
+                <label>Collection
+                    <select name="collection" <?= $collectionChoices === [] ? 'disabled' : 'required' ?>>
+                        <?php if (count($collectionChoices) !== 1): ?>
+                            <option value=""><?= $collectionChoices === [] ? 'No approved collection' : 'Choose a collection' ?></option>
+                        <?php endif; ?>
+                        <?php foreach ($collectionChoices as $slug): ?>
+                            <option value="<?= e($slug) ?>"><?= e($slug) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </label>
-                <label class="check"><input type="checkbox" name="captions" value="1" checked> Generate Whisper captions</label>
             </div>
-            <div class="form-row">
-                <label>Optional title <input name="title" placeholder="Optional title"></label>
-                <label class="suggest">Collection
-                    <input name="collection" autocomplete="off" placeholder="PY4E" aria-autocomplete="list">
-                    <ul class="suggestions" hidden></ul>
-                </label>
-                <label class="suggest">Logical key
-                    <input name="logical_key" autocomplete="off" placeholder="01_02_Intro" aria-autocomplete="list">
-                    <ul class="suggestions" hidden></ul>
-                </label>
+            <div id="yaml-mode"<?= $catalog ? '' : ' hidden' ?>>
+                <p class="muted note">This collection is driven by media.yaml. Process reads the files and encodes videos that do not already have a job.</p>
+                <p id="yaml-census" class="muted note"><?= $census ? e(catalog_census_text($census)) : '' ?></p>
+                <div class="form-row">
+                    <button type="button" id="queue-yaml">Process media.yaml</button>
+                </div>
             </div>
-            <div class="form-row">
-                <button type="submit" id="enqueue">Upload and enqueue</button>
-                <output id="upload-status"></output>
+            <div id="file-mode"<?= !$catalog && $incomingCollection !== '' ? '' : ' hidden' ?>>
+                <p class="muted note">Upload a video into this collection and enqueue it.</p>
+                <div class="form-row">
+                    <label class="browse">Browse
+                        <input type="file" name="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.m4v,.mov,.webm,.mkv,.avi,.mpg,.mpeg">
+                    </label>
+                    <span id="file-name" class="muted">No file chosen</span>
+                    <label class="check"><input type="checkbox" name="captions" value="1" checked> Generate Whisper captions</label>
+                </div>
+                <div class="form-row">
+                    <label>Optional title <input name="title" placeholder="Optional title"></label>
+                    <label class="suggest">Logical key
+                        <input name="logical_key" autocomplete="off" placeholder="01_02_Intro" aria-autocomplete="list">
+                        <ul class="suggestions" hidden></ul>
+                    </label>
+                    <button type="submit" id="enqueue">Upload and enqueue</button>
+                </div>
             </div>
-            <p class="muted note">The incoming list is every file in the configured import folders. Enqueueing one copies it into storage and leaves the original file where it is. If you add a video with the same collection and logical key, a watch or embed address that uses that collection and key plays the new video. The original and the new video both remain playable by their SHA-256 address.</p>
+            <p id="pick-collection" class="muted note"<?= $incomingCollection === '' ? '' : ' hidden' ?>>Choose a collection.</p>
+            <output id="upload-status"></output>
         </form>
     </section>
 
     <section>
-        <h2>Jobs <small class="muted">oldest first, plus the latest finished video · refreshes every 5 seconds</small></h2>
-        <table>
+        <h2>Jobs <small id="jobs-note" class="muted"><?= $incomingCollection === '' ? 'Choose a collection' : e($incomingCollection) . ' · oldest first, plus the latest finished video' ?> · refreshes every 5 seconds</small></h2>
+        <p id="jobs-empty" class="muted"<?= $jobs === [] ? '' : ' hidden' ?>><?= $incomingCollection === '' ? 'Choose a collection.' : 'No jobs in this collection yet.' ?></p>
+        <table id="jobs-table"<?= $jobs === [] ? ' hidden' : '' ?>>
             <thead>
                 <tr><th>Title</th><th>Stage</th><th>Progress</th><th>When</th><th>Actions</th></tr>
             </thead>

@@ -1,0 +1,445 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Function find_inbox_catalogs\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../bin/start-inbox.php
+
+		-
+			message: '#^Function parse_inbox_args\(\) has parameter \$argv with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../bin/start-inbox.php
+
+		-
+			message: '#^Function parse_inbox_args\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../bin/start-inbox.php
+
+		-
+			message: '#^Function command_run\(\) has parameter \$args with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../bin/worker.php
+
+		-
+			message: '#^Function probe\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../bin/worker.php
+
+		-
+			message: '#^Function inbox_scan_start\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../public/api.php
+
+		-
+			message: '#^Function inbox_scan_status\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../public/api.php
+
+		-
+			message: '#^Function visible_job\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../public/api.php
+
+		-
+			message: '#^Function google_get\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../public/login.php
+
+		-
+			message: '#^Function google_post\(\) has parameter \$fields with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../public/login.php
+
+		-
+			message: '#^Function google_post\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../public/login.php
+
+		-
+			message: '#^Function assign_placement\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function basic_credentials\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function build_caption_prompt\(\) has parameter \$terms with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function build_caption_prompt\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function caption_language_names\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function caption_prompt_text\(\) has parameter \$terms with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function caption_replacement_rules\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function caption_track_info\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function caption_tracks\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function caption_vocabulary_terms\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function catalog_census_text\(\) has parameter \$census with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function cfg\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function collection_by_slug\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function collection_catalog_census\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function collection_catalog_meta\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function collection_handled_paths\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function collection_playlist\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function configured_base_urls\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function create_job\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function current_user\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function dashboard_jobs\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function delete_job\(\) has parameter \$job with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function display_title\(\) has parameter \$job with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function encode_seconds\(\) has parameter \$job with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function job_by_id\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function job_counts\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function job_description\(\) has parameter \$job with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function job_is_visible\(\) has parameter \$job with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function job_placements\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function job_tags\(\) has parameter \$job with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function job_tags\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function jobs_in_collection_clause\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function json_out\(\) has parameter \$data with no type specified\.$#'
+			identifier: missingType.parameter
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function list_collection\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function list_collection_files\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function list_collections\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function list_jobs\(\) has parameter \$options with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function list_jobs\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function login_user\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function mysql_config\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function owned_collections\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function parse_media_yaml\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function pending_applications\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function people_directory\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function placed_job\(\) has parameter \$job with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function placed_job\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function placement_job\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function public_job\(\) has parameter \$job with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function public_job\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function save_caption_track\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function search_collections\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function search_keys\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function tag_list\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function user_applications\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function user_collections\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function video_extensions\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function video_ladder_heights\(\) has parameter \$video with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function video_ladder_heights\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function visible_collection_slugs\(\) return type has no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function yaml_assign\(\) has parameter \$parentPath with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function yaml_assign\(\) has parameter \$root with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Function yaml_next_indent\(\) has parameter \$lines with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: ../src/bootstrap.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<int\<2, max\>\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: ../src/bootstrap.php

@@ -177,21 +177,33 @@ function require_media_mount(): void
     }
 }
 
+function mysql_config(): array
+{
+    $mysql = cfg()['mysql'] ?? null;
+    if (!is_array($mysql) || !is_string($mysql['dsn'] ?? null) || trim($mysql['dsn']) === '' || !isset($mysql['user'], $mysql['password'])) {
+        throw new RuntimeException('Missing mysql config in config.php');
+    }
+    return $mysql;
+}
+
 function db(): PDO
 {
     static $pdo = null;
     if ($pdo === null) {
-        if (!extension_loaded('pdo_sqlite')) {
-            throw new RuntimeException('PHP pdo_sqlite extension required');
+        if (!extension_loaded('pdo_mysql')) {
+            throw new RuntimeException('PHP pdo_mysql extension required');
         }
-        $pdo = new PDO('sqlite:' . pathof('database'));
-        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-        $pdo->exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
+        $mysql = mysql_config();
+        $pdo = new PDO((string) $mysql['dsn'], (string) $mysql['user'], (string) $mysql['password'], [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ]);
+        $pdo->exec("SET time_zone = '+00:00'");
     }
     static $schema = false;
     if (!$schema) {
-        $pdo->exec(file_get_contents(dirname(__DIR__) . '/sql/schema.sql'));
+        apply_schema($pdo);
         ensure_job_columns($pdo);
         $schema = true;
     }
@@ -200,30 +212,49 @@ function db(): PDO
 
 function init_db(): void
 {
-    db()->exec(file_get_contents(dirname(__DIR__) . '/sql/schema.sql'));
+    apply_schema(db());
+}
+
+function apply_schema(PDO $pdo): void
+{
+    $sql = file_get_contents(dirname(__DIR__) . '/sql/schema.sql');
+    if (!is_string($sql)) {
+        throw new RuntimeException('Missing sql/schema.sql');
+    }
+    $lines = [];
+    foreach (explode("\n", $sql) as $line) {
+        if (str_starts_with(ltrim($line), '--')) {
+            continue;
+        }
+        $lines[] = $line;
+    }
+    foreach (preg_split('/;\s*(?:\n|$)/', implode("\n", $lines)) as $statement) {
+        $statement = trim($statement);
+        if ($statement !== '') {
+            $pdo->exec($statement);
+        }
+    }
 }
 
 // CREATE TABLE IF NOT EXISTS does not add columns to a database that already exists.
 function ensure_job_columns(PDO $pdo): void
 {
     $names = [];
-    foreach ($pdo->query('PRAGMA table_info(jobs)') as $row) {
-        $names[$row['name']] = true;
+    foreach ($pdo->query('SHOW COLUMNS FROM jobs') as $row) {
+        $names[$row['Field']] = true;
     }
-    if (!isset($names['caption_prompt'])) {
-        $pdo->exec('ALTER TABLE jobs ADD COLUMN caption_prompt TEXT');
-    }
-    if (!isset($names['caption_replacements'])) {
-        $pdo->exec('ALTER TABLE jobs ADD COLUMN caption_replacements TEXT');
-    }
-    if (!isset($names['description'])) {
-        $pdo->exec('ALTER TABLE jobs ADD COLUMN description TEXT');
-    }
-    if (!isset($names['tags'])) {
-        $pdo->exec('ALTER TABLE jobs ADD COLUMN tags TEXT');
-    }
-    if (!isset($names['views'])) {
-        $pdo->exec('ALTER TABLE jobs ADD COLUMN views INTEGER NOT NULL DEFAULT 0');
+    $add = [
+        'caption_prompt' => 'ALTER TABLE jobs ADD COLUMN caption_prompt TEXT NULL',
+        'caption_replacements' => 'ALTER TABLE jobs ADD COLUMN caption_replacements TEXT NULL',
+        'description' => 'ALTER TABLE jobs ADD COLUMN description TEXT NULL',
+        'tags' => 'ALTER TABLE jobs ADD COLUMN tags TEXT NULL',
+        'views' => 'ALTER TABLE jobs ADD COLUMN views INT NOT NULL DEFAULT 0',
+        'source_bytes' => 'ALTER TABLE jobs ADD COLUMN source_bytes BIGINT NULL',
+    ];
+    foreach ($add as $name => $statement) {
+        if (!isset($names[$name])) {
+            $pdo->exec($statement);
+        }
     }
 }
 
@@ -471,47 +502,539 @@ function authorization_header(): string
     return '';
 }
 
+function bearer_token(): string
+{
+    $header = authorization_header();
+    if (preg_match('/^Bearer\s+(\S+)$/i', $header, $matches)) {
+        return $matches[1];
+    }
+    return '';
+}
+
+function basic_credentials(): array
+{
+    if (public_host_is_limited()) {
+        return [null, null];
+    }
+    $user = $_SERVER['PHP_AUTH_USER'] ?? null;
+    $password = $_SERVER['PHP_AUTH_PW'] ?? null;
+    if (($user === null || $password === null) && preg_match('/^Basic\s+(\S+)$/i', authorization_header(), $matches)) {
+        $decoded = base64_decode($matches[1], true);
+        if ($decoded !== false && str_contains($decoded, ':')) {
+            [$user, $password] = explode(':', $decoded, 2);
+        }
+    }
+    return [$user, $password];
+}
+
+function request_is_api(): bool
+{
+    $path = request_path();
+    return $path === '/api' || str_starts_with($path, '/api/');
+}
+
+// Pages use a session. API routes also accept the bearer token, or Basic auth, as the operator.
 function admin_auth(): void
 {
     $conf = cfg();
-    $header = authorization_header();
-
-    $bearer = '';
-    if (preg_match('/^Bearer\s+(\S+)$/i', $header, $matches)) {
-        $bearer = $matches[1];
-    }
-
-    $limited = public_host_is_limited();
-    $user = null;
-    $password = null;
-    if (!$limited) {
-        $user = $_SERVER['PHP_AUTH_USER'] ?? null;
-        $password = $_SERVER['PHP_AUTH_PW'] ?? null;
-        if (($user === null || $password === null) && preg_match('/^Basic\s+(\S+)$/i', $header, $matches)) {
-            $decoded = base64_decode($matches[1], true);
-            if ($decoded !== false && str_contains($decoded, ':')) {
-                [$user, $password] = explode(':', $decoded, 2);
+    if (request_is_api()) {
+        $bearer = bearer_token();
+        $bearerOk = $bearer !== '' && hash_equals((string) $conf['api_token'], $bearer);
+        if ($bearerOk) {
+            if (str_starts_with((string) $conf['api_token'], 'CHANGE_ME')) {
+                fail('Change default credentials in config.php', 503);
             }
+            $GLOBALS['video_operator'] = true;
+            return;
+        }
+        [$user, $password] = basic_credentials();
+        $basicOk = $user !== null && $password !== null
+            && hash_equals((string) $conf['admin_user'], (string) $user)
+            && hash_equals((string) $conf['admin_password'], (string) $password);
+        if ($basicOk) {
+            if (str_starts_with((string) $conf['admin_password'], 'CHANGE_ME')) {
+                fail('Change default credentials in config.php', 503);
+            }
+            $GLOBALS['video_operator'] = true;
+            return;
         }
     }
 
-    $bearerOk = $bearer !== '' && hash_equals((string) $conf['api_token'], $bearer);
-    $basicOk = !$limited && $user !== null && $password !== null
-        && hash_equals((string) $conf['admin_user'], (string) $user)
-        && hash_equals((string) $conf['admin_password'], (string) $password);
-    if (!$bearerOk && !$basicOk) {
-        if ($limited) {
-            refuse_public_host();
-        }
-        header('WWW-Authenticate: Basic realm="Video Server Admin"');
+    if (current_user() !== null) {
+        return;
+    }
+    if (request_is_api()) {
         fail('Authentication required', 401);
     }
+    $next = request_path();
+    header('Location: ' . url_path('/login.php') . '?next=' . rawurlencode($next));
+    exit;
+}
 
-    $placeholderPassword = str_starts_with((string) $conf['admin_password'], 'CHANGE_ME');
-    $placeholderToken = str_starts_with((string) $conf['api_token'], 'CHANGE_ME');
-    if ($placeholderPassword || $placeholderToken) {
-        fail('Change default credentials in config.php', 503);
+function actor_is_operator(): bool
+{
+    return !empty($GLOBALS['video_operator']);
+}
+
+// Configured superuser emails, and the API operator, can approve collections.
+function actor_is_super(): bool
+{
+    if (actor_is_operator()) {
+        return true;
     }
+    $user = current_user();
+    return $user !== null && (int) $user['is_super'] === 1;
+}
+
+function start_session(): void
+{
+    if (PHP_SAPI === 'cli' || session_status() === PHP_SESSION_ACTIVE) {
+        return;
+    }
+    $https = (($_SERVER['HTTPS'] ?? '') === 'on') || ((string) ($_SERVER['SERVER_PORT'] ?? '') === '443');
+    session_name('video_session');
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => base_path() === '' ? '/' : base_path(),
+        'secure' => $https,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+    session_start();
+}
+
+function form_csrf(): string
+{
+    start_session();
+    if (empty($_SESSION['csrf']) || !is_string($_SESSION['csrf'])) {
+        $_SESSION['csrf'] = bin2hex(random_bytes(16));
+    }
+    return $_SESSION['csrf'];
+}
+
+function form_csrf_ok(): bool
+{
+    $sent = $_POST['csrf'] ?? '';
+    return is_string($sent) && hash_equals(form_csrf(), $sent);
+}
+
+function safe_next(string $next): string
+{
+    if (!preg_match('#\A/[A-Za-z0-9_./?=&%-]*\z#', $next) || str_starts_with($next, '//') || str_starts_with($next, '/login.php')) {
+        return url_path('/');
+    }
+    return url_path($next);
+}
+
+function dev_login_enabled(): bool
+{
+    return trim((string) (cfg()['google_client_id'] ?? '')) === '';
+}
+
+function google_login_enabled(): bool
+{
+    $id = trim((string) (cfg()['google_client_id'] ?? ''));
+    $secret = trim((string) (cfg()['google_client_secret'] ?? ''));
+    return $id !== '' && $secret !== '';
+}
+
+function google_redirect_uri(): string
+{
+    return request_base_url() . '/login.php';
+}
+
+function email_is_super(string $email): bool
+{
+    $email = strtolower(trim($email));
+    foreach (cfg()['super_users'] ?? [] as $allowed) {
+        if (is_string($allowed) && strtolower(trim($allowed)) === $email) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function current_user(): ?array
+{
+    start_session();
+    $id = $_SESSION['user_id'] ?? null;
+    if (is_string($id) && ctype_digit($id)) {
+        $id = (int) $id;
+    }
+    if (!is_int($id) || $id < 1) {
+        return null;
+    }
+    static $cachedId = null;
+    static $cached = null;
+    if ($cachedId === $id) {
+        return $cached;
+    }
+    $statement = db()->prepare('SELECT * FROM users WHERE id=?');
+    $statement->execute([$id]);
+    $user = $statement->fetch() ?: null;
+    $cachedId = $id;
+    $cached = $user;
+    return $user;
+}
+
+// Remember this Google account. is_super follows the config list on every login.
+function login_user(string $sub, string $email, string $name): array
+{
+    $sub = trim($sub);
+    $email = strtolower(trim($email));
+    $name = trim($name);
+    if ($sub === '' || $email === '' || !str_contains($email, '@')) {
+        throw new InvalidArgumentException('Google account did not include an email');
+    }
+    $super = email_is_super($email) ? 1 : 0;
+    $statement = db()->prepare('INSERT INTO users (google_sub, email, name, is_super) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE email=VALUES(email), name=VALUES(name), is_super=VALUES(is_super)');
+    $statement->execute([$sub, $email, $name, $super]);
+    $statement = db()->prepare('SELECT * FROM users WHERE google_sub=?');
+    $statement->execute([$sub]);
+    $user = $statement->fetch();
+    if (!$user) {
+        throw new RuntimeException('Could not store the signed-in user');
+    }
+    if (PHP_SAPI !== 'cli') {
+        start_session();
+        session_regenerate_id(true);
+        $_SESSION['user_id'] = (int) $user['id'];
+    }
+    return $user;
+}
+
+function account_nav(): string
+{
+    $user = current_user();
+    if ($user) {
+        $html = e((string) $user['email']);
+        if ((int) $user['is_super'] === 1) {
+            $html .= ' · <a href="' . e(url_path('/approvals.php')) . '">People</a>';
+        }
+        $html .= ' · <a href="' . e(url_path('/apply.php')) . '">Apply for a Collection</a>';
+        $html .= ' · <a href="' . e(url_path('/logout.php')) . '">Sign out</a>';
+        return $html;
+    }
+    if (actor_is_operator()) {
+        return 'Operator · <a href="' . e(url_path('/approvals.php')) . '">People</a> · <a href="' . e(url_path('/login.php')) . '">Sign in</a>';
+    }
+    return '<a href="' . e(url_path('/login.php')) . '">Sign in</a>';
+}
+
+function collection_by_slug(string $slug): ?array
+{
+    $statement = db()->prepare('SELECT * FROM collections WHERE slug=?');
+    $statement->execute([placement_token($slug)]);
+    $row = $statement->fetch();
+    return $row ?: null;
+}
+
+function user_collections(int $userId): array
+{
+    $statement = db()->prepare('SELECT * FROM collections WHERE owner_id=? ORDER BY slug');
+    $statement->execute([$userId]);
+    return $statement->fetchAll();
+}
+
+function user_applications(int $userId): array
+{
+    $statement = db()->prepare('SELECT * FROM applications WHERE user_id=? ORDER BY created_at DESC, id DESC');
+    $statement->execute([$userId]);
+    return $statement->fetchAll();
+}
+
+function pending_applications(): array
+{
+    return db()->query("SELECT a.*, u.email, u.name FROM applications a JOIN users u ON u.id = a.user_id WHERE a.status = 'pending' ORDER BY a.created_at, a.id")->fetchAll();
+}
+
+function owned_collections(): array
+{
+    return db()->query('SELECT c.slug, c.created_at, u.email FROM collections c JOIN users u ON u.id = c.owner_id ORDER BY c.slug')->fetchAll();
+}
+
+// Every signed-in person, with every collection they own and every name still waiting.
+// One person can own more than one collection.
+function people_directory(): array
+{
+    $people = [];
+    foreach (db()->query('SELECT id, email, name, is_super FROM users ORDER BY email') as $user) {
+        $user['collections'] = [];
+        $user['pending'] = [];
+        $people[(int) $user['id']] = $user;
+    }
+    foreach (db()->query('SELECT owner_id, slug FROM collections ORDER BY slug') as $row) {
+        $id = (int) $row['owner_id'];
+        if (isset($people[$id])) {
+            $people[$id]['collections'][] = (string) $row['slug'];
+        }
+    }
+    $pending = db()->query("SELECT id, user_id, slug, note FROM applications WHERE status = 'pending' ORDER BY created_at, id");
+    foreach ($pending as $row) {
+        $id = (int) $row['user_id'];
+        if (isset($people[$id])) {
+            $people[$id]['pending'][] = $row;
+        }
+    }
+    return array_values($people);
+}
+
+function request_collection(int $userId, string $slug, string $note): void
+{
+    $slug = placement_token($slug);
+    if (collection_by_slug($slug)) {
+        throw new InvalidArgumentException('That collection name is taken');
+    }
+    $statement = db()->prepare("SELECT id FROM applications WHERE user_id=? AND slug=? AND status='pending'");
+    $statement->execute([$userId, $slug]);
+    if ($statement->fetch()) {
+        throw new InvalidArgumentException('You already asked for that name');
+    }
+    $note = trim($note);
+    $statement = db()->prepare('INSERT INTO applications (user_id, slug, note) VALUES (?,?,?)');
+    $statement->execute([$userId, $slug, $note === '' ? null : $note]);
+}
+
+// Approve creates the collection and its directory under collections/. Reject only records the decision.
+function decide_application(int $id, string $status): void
+{
+    if (!in_array($status, ['approved', 'rejected'], true)) {
+        throw new InvalidArgumentException('Bad decision');
+    }
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $statement = $pdo->prepare('SELECT * FROM applications WHERE id=? FOR UPDATE');
+        $statement->execute([$id]);
+        $application = $statement->fetch();
+        if (!$application || $application['status'] !== 'pending') {
+            throw new InvalidArgumentException('That application is not pending');
+        }
+        if ($status === 'approved') {
+            if (collection_by_slug((string) $application['slug'])) {
+                throw new InvalidArgumentException('That collection name is taken');
+            }
+            try {
+                $insert = $pdo->prepare('INSERT INTO collections (slug, owner_id) VALUES (?,?)');
+                $insert->execute([$application['slug'], $application['user_id']]);
+            } catch (PDOException $error) {
+                if ((string) $error->getCode() === '23000') {
+                    throw new InvalidArgumentException('That collection name is taken');
+                }
+                throw $error;
+            }
+            ensure_collection_dir((string) $application['slug']);
+        }
+        $statement = $pdo->prepare('UPDATE applications SET status=?, decided_at=CURRENT_TIMESTAMP WHERE id=?');
+        $statement->execute([$status, $id]);
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    }
+}
+
+// Browser and API uploads into a collection have to name one this person owns.
+// The operator may use any approved collection.
+function require_collection(string $slug): string
+{
+    $row = collection_by_slug($slug);
+    if (!$row) {
+        throw new InvalidArgumentException('Unknown collection');
+    }
+    if (actor_is_super()) {
+        return (string) $row['slug'];
+    }
+    $user = current_user();
+    if ($user === null || (int) $row['owner_id'] !== (int) $user['id']) {
+        throw new InvalidArgumentException('That collection is not yours');
+    }
+    return (string) $row['slug'];
+}
+
+// Null means every collection. A signed-in person gets the slugs they own.
+function visible_collection_slugs(): ?array
+{
+    if (actor_is_super()) {
+        return null;
+    }
+    $user = current_user();
+    if ($user === null) {
+        return [];
+    }
+    $slugs = [];
+    foreach (user_collections((int) $user['id']) as $row) {
+        $slugs[] = (string) $row['slug'];
+    }
+    return $slugs;
+}
+
+function collection_is_visible(string $slug): bool
+{
+    $visible = visible_collection_slugs();
+    if ($visible === null) {
+        return true;
+    }
+    foreach ($visible as $owned) {
+        if (strcasecmp($owned, $slug) === 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Pre-encoded tenant trees. The worker reads these files. Published HLS is elsewhere.
+function collections_root(): string
+{
+    return rtrim(pathof('storage'), '/') . '/collections';
+}
+
+function path_in_collections(string $path): bool
+{
+    $real = realpath($path);
+    $root = realpath(collections_root());
+    if ($real === false || $root === false) {
+        return false;
+    }
+    return $real === $root || str_starts_with($real, $root . '/');
+}
+
+// The collection folder that holds this file, when that folder is an approved collection.
+function collection_slug_of_path(string $path): ?string
+{
+    if (!path_in_collections($path)) {
+        return null;
+    }
+    $root = realpath(collections_root());
+    $real = realpath($path);
+    if ($root === false || $real === false || !str_starts_with($real, $root . '/')) {
+        return null;
+    }
+    $slug = explode('/', substr($real, strlen($root) + 1))[0];
+    try {
+        $row = collection_by_slug($slug);
+    } catch (InvalidArgumentException) {
+        return null;
+    }
+    return $row ? (string) $row['slug'] : null;
+}
+
+// Same answer as collection_slug_of_path, read from the stored path. A deleted
+// source file still names its collection, so the owner keeps the job page.
+function collection_slug_of_stored_path(string $path): ?string
+{
+    $path = str_replace('\\', '/', $path);
+    if ($path === '' || str_contains($path, "\0")) {
+        return null;
+    }
+    $root = realpath(collections_root());
+    if ($root === false) {
+        return null;
+    }
+    $root = str_replace('\\', '/', $root);
+    if (!str_starts_with($path, $root . '/')) {
+        return null;
+    }
+    $rest = substr($path, strlen($root) + 1);
+    if ($rest === '' || str_contains($rest, '/../') || str_starts_with($rest, '../')) {
+        return null;
+    }
+    $slug = explode('/', $rest, 2)[0];
+    if ($slug === '' || $slug === '.' || $slug === '..') {
+        return null;
+    }
+    try {
+        $row = collection_by_slug($slug);
+    } catch (InvalidArgumentException) {
+        return null;
+    }
+    return $row ? (string) $row['slug'] : null;
+}
+
+function collections_relative(string $relative): string
+{
+    $relative = str_replace('\\', '/', trim($relative));
+    if (str_starts_with($relative, './')) {
+        $relative = substr($relative, 2);
+    }
+    $relative = ltrim($relative, '/');
+    if ($relative === '' || str_contains($relative, "\0")) {
+        throw new InvalidArgumentException('Invalid collection path');
+    }
+    $parts = [];
+    foreach (explode('/', $relative) as $part) {
+        if ($part === '' || $part === '.' || $part === '..' || preg_match('/[\x00-\x1f]/', $part)) {
+            throw new InvalidArgumentException('Invalid collection path');
+        }
+        $parts[] = $part;
+    }
+    return implode('/', $parts);
+}
+
+function ensure_collection_dir(string $slug): string
+{
+    $slug = placement_token($slug);
+    require_media_mount();
+    $root = collections_root();
+    if (!is_dir($root) && !mkdir($root, 0770, true)) {
+        throw new RuntimeException('Could not create collections directory');
+    }
+    $dir = $root . '/' . $slug;
+    if (!is_dir($dir) && !mkdir($dir, 0770, true)) {
+        throw new RuntimeException('Could not create collection directory');
+    }
+    $real = realpath($dir);
+    $base = realpath($root);
+    if ($real === false || $base === false || !str_starts_with($real, $base . '/')) {
+        throw new RuntimeException('Collection directory is outside storage');
+    }
+    return $real;
+}
+
+// Copy a file into collections/, or return it when it is already the destination.
+// A failed write leaves any previous collection file in place.
+function place_collection_file(string $source, string $relative): string
+{
+    require_media_mount();
+    $relative = collections_relative($relative);
+    $root = collections_root();
+    if (!is_dir($root) && !mkdir($root, 0770, true)) {
+        throw new RuntimeException('Could not create collections directory');
+    }
+    $dest = $root . '/' . $relative;
+    $parent = dirname($dest);
+    if (!is_dir($parent) && !mkdir($parent, 0770, true)) {
+        throw new RuntimeException('Could not create collections directory');
+    }
+    $parentReal = realpath($parent);
+    $rootReal = realpath($root);
+    if ($parentReal === false || $rootReal === false || ($parentReal !== $rootReal && !str_starts_with($parentReal, $rootReal . '/'))) {
+        throw new RuntimeException('Refusing to write outside collections');
+    }
+    $sourceReal = realpath($source);
+    $destReal = realpath($dest);
+    if ($sourceReal !== false && $destReal !== false && $sourceReal === $destReal) {
+        return $destReal;
+    }
+    if ($sourceReal === false || !is_file($sourceReal)) {
+        throw new RuntimeException('Could not read source file');
+    }
+    $partial = $dest . '.' . bin2hex(random_bytes(8)) . '.partial';
+    if (!copy($sourceReal, $partial)) {
+        @unlink($partial);
+        throw new RuntimeException('Could not store collection file');
+    }
+    if (!rename($partial, $dest)) {
+        @unlink($partial);
+        throw new RuntimeException('Could not store collection file');
+    }
+    $stored = realpath($dest);
+    if ($stored === false || !str_starts_with($stored, $rootReal . '/')) {
+        throw new RuntimeException('Refusing to write outside collections');
+    }
+    return $stored;
 }
 
 function same_origin(string $origin, string $expected): bool
@@ -614,7 +1137,7 @@ function placement_token(string $value): string
 function canonical_collection(string $name): string
 {
     $name = placement_token($name);
-    $statement = db()->prepare('SELECT collection FROM placements WHERE collection = ? COLLATE NOCASE LIMIT 1');
+    $statement = db()->prepare('SELECT collection FROM placements WHERE collection = ? LIMIT 1');
     $statement->execute([$name]);
     $found = $statement->fetchColumn();
     return is_string($found) ? $found : $name;
@@ -623,7 +1146,7 @@ function canonical_collection(string $name): string
 function canonical_key(string $collection, string $key): string
 {
     $key = placement_token($key);
-    $statement = db()->prepare('SELECT logical_key FROM placements WHERE collection = ? AND logical_key = ? COLLATE NOCASE LIMIT 1');
+    $statement = db()->prepare('SELECT logical_key FROM placements WHERE collection = ? AND logical_key = ? LIMIT 1');
     $statement->execute([$collection, $key]);
     $found = $statement->fetchColumn();
     return is_string($found) ? $found : $key;
@@ -631,14 +1154,15 @@ function canonical_key(string $collection, string $key): string
 
 function require_placement_pair(string $collection, string $key): void
 {
-    if ($collection === '' && $key === '') {
-        return;
+    if ($key !== '' && $collection === '') {
+        throw new InvalidArgumentException('A logical key needs a collection');
     }
-    if ($collection === '' || $key === '') {
-        throw new InvalidArgumentException('Provide both a collection and a logical key');
+    if ($collection !== '') {
+        placement_token($collection);
     }
-    placement_token($collection);
-    placement_token($key);
+    if ($key !== '') {
+        placement_token($key);
+    }
 }
 
 function placed_job(array $job, string $collection, string $key): array
@@ -692,7 +1216,7 @@ function assign_placement(string $jobId, string $collection, string $key): array
     $existing = db()->prepare('SELECT job_id FROM placements WHERE collection = ? AND logical_key = ?');
     $existing->execute([$collection, $key]);
     $previous = $existing->fetchColumn();
-    $statement = db()->prepare('INSERT INTO placements (collection, logical_key, job_id) VALUES (?,?,?) ON CONFLICT(collection, logical_key) DO UPDATE SET job_id = excluded.job_id, updated_at = CURRENT_TIMESTAMP');
+    $statement = db()->prepare('INSERT INTO placements (collection, logical_key, job_id) VALUES (?,?,?) AS new ON DUPLICATE KEY UPDATE job_id = new.job_id, updated_at = CURRENT_TIMESTAMP');
     $statement->execute([$collection, $key, $jobId]);
     return [
         'collection' => $collection,
@@ -708,6 +1232,9 @@ function job_placements(string $id): array
     $url = public_base_url();
     $rows = [];
     foreach ($statement->fetchAll() as $row) {
+        if (!collection_is_visible((string) $row['collection'])) {
+            continue;
+        }
         $path = '/watch/' . rawurlencode($row['collection']) . '/' . rawurlencode($row['logical_key']);
         $embed = '/embed/' . rawurlencode($row['collection']) . '/' . rawurlencode($row['logical_key']);
         $rows[] = [
@@ -720,12 +1247,52 @@ function job_placements(string $id): array
     return $rows;
 }
 
-function job_counts(): array
+// A job belongs to a collection when a key points at it, or its file sits in that folder.
+function jobs_in_collection_clause(string $collection, string $alias = 'jobs'): array
+{
+    if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $alias)) {
+        throw new InvalidArgumentException('Bad SQL alias');
+    }
+    $collection = require_collection($collection);
+    $folder = collections_root() . '/' . $collection;
+    $real = realpath($folder);
+    $prefix = ($real !== false ? $real : $folder) . '/';
+    $like = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $prefix) . '%';
+    $sql = "(EXISTS (SELECT 1 FROM placements p WHERE p.job_id = {$alias}.id AND p.collection = ?) OR {$alias}.source_path LIKE ? ESCAPE '!')";
+    return [$sql, [$collection, $like]];
+}
+
+// A superuser, or the API operator, can see every job. Anyone else needs a key
+// in a collection they own, or a file sitting in one of those folders.
+function job_is_visible(array $job): bool
+{
+    if (actor_is_super()) {
+        return true;
+    }
+    $statement = db()->prepare('SELECT collection FROM placements WHERE job_id = ?');
+    $statement->execute([(string) $job['id']]);
+    foreach ($statement->fetchAll() as $row) {
+        if (collection_is_visible((string) $row['collection'])) {
+            return true;
+        }
+    }
+    $slug = collection_slug_of_stored_path((string) ($job['source_path'] ?? ''));
+    return $slug !== null && collection_is_visible($slug);
+}
+
+function job_counts(string $collection = ''): array
 {
     $counts = ['queued' => 0, 'processing' => 0, 'completed' => 0, 'failed' => 0];
+    $collection = trim($collection);
+    $clause = '';
+    $params = [];
+    if ($collection !== '') {
+        [$clause, $params] = jobs_in_collection_clause($collection);
+        $clause = ' AND ' . $clause;
+    }
     foreach ($counts as $name => $_) {
-        $statement = db()->prepare('SELECT COUNT(*) FROM jobs WHERE status=?');
-        $statement->execute([$name]);
+        $statement = db()->prepare('SELECT COUNT(*) FROM jobs WHERE status=?' . $clause);
+        $statement->execute(array_merge([$name], $params));
         $counts[$name] = (int) $statement->fetchColumn();
     }
     return $counts;
@@ -780,25 +1347,58 @@ function list_jobs(array $options): array
     $sort = (string) ($options['sort'] ?? 'created');
     $direction = strtolower((string) ($options['dir'] ?? 'desc')) === 'asc' ? 'ASC' : 'DESC';
     $order = [
-        'title' => "CASE WHEN TRIM(j.title) = '' THEN j.original_name ELSE j.title END COLLATE NOCASE",
+        'title' => "CASE WHEN TRIM(j.title) = '' THEN j.original_name ELSE j.title END",
         'status' => 'j.status',
-        'collection' => "(SELECT MIN(collection) FROM placements WHERE job_id = j.id) COLLATE NOCASE",
+        'collection' => "(SELECT MIN(collection) FROM placements WHERE job_id = j.id)",
         'created' => 'j.created_at',
         'views' => 'j.views',
     ][$sort] ?? 'j.created_at';
 
+    $visible = visible_collection_slugs();
     $where = [];
     $params = [];
     $query = trim((string) ($options['q'] ?? ''));
     if ($query !== '') {
-        $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $query) . '%';
-        $where[] = "(j.id LIKE ? ESCAPE '\\' COLLATE NOCASE OR j.title LIKE ? ESCAPE '\\' COLLATE NOCASE OR j.original_name LIKE ? ESCAPE '\\' COLLATE NOCASE OR EXISTS (SELECT 1 FROM placements s WHERE s.job_id = j.id AND (s.collection LIKE ? ESCAPE '\\' COLLATE NOCASE OR s.logical_key LIKE ? ESCAPE '\\' COLLATE NOCASE)))";
-        array_push($params, $like, $like, $like, $like, $like);
+        $like = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $query) . '%';
+        $placement = "EXISTS (SELECT 1 FROM placements s WHERE s.job_id = j.id AND (s.collection LIKE ? ESCAPE '!' OR s.logical_key LIKE ? ESCAPE '!'))";
+        $placementParams = [$like, $like];
+        if (is_array($visible) && $visible !== []) {
+            $marks = implode(',', array_fill(0, count($visible), '?'));
+            $placement = "EXISTS (SELECT 1 FROM placements s WHERE s.job_id = j.id AND s.collection IN ($marks) AND (s.collection LIKE ? ESCAPE '!' OR s.logical_key LIKE ? ESCAPE '!'))";
+            $placementParams = array_merge($visible, [$like, $like]);
+        }
+        $where[] = "(j.id LIKE ? ESCAPE '!' OR j.title LIKE ? ESCAPE '!' OR j.original_name LIKE ? ESCAPE '!' OR $placement)";
+        array_push($params, $like, $like, $like, ...$placementParams);
     }
     $collection = trim((string) ($options['collection'] ?? ''));
+    $empty = [
+        'jobs' => [],
+        'total' => 0,
+        'limit' => $limit,
+        'offset' => $offset,
+    ];
     if ($collection !== '') {
-        $where[] = 'EXISTS (SELECT 1 FROM placements c WHERE c.job_id = j.id AND c.collection = ? COLLATE NOCASE)';
-        $params[] = $collection;
+        if (!collection_is_visible($collection)) {
+            return $empty;
+        }
+        [$clause, $extra] = jobs_in_collection_clause($collection, 'j');
+        $where[] = $clause;
+        foreach ($extra as $param) {
+            $params[] = $param;
+        }
+    } elseif ($visible !== null) {
+        if ($visible === []) {
+            return $empty;
+        }
+        $parts = [];
+        foreach ($visible as $slug) {
+            [$clause, $extra] = jobs_in_collection_clause($slug, 'j');
+            $parts[] = $clause;
+            foreach ($extra as $param) {
+                $params[] = $param;
+            }
+        }
+        $where[] = '(' . implode(' OR ', $parts) . ')';
     }
     $sqlWhere = $where === [] ? '' : 'WHERE ' . implode(' AND ', $where);
 
@@ -816,15 +1416,29 @@ function list_jobs(array $options): array
     ];
 }
 
-// The dashboard queue: everything still in progress, oldest first, then the one
-// video that finished most recently. The library has the rest.
-function dashboard_jobs(): array
+// The dashboard queue for one collection: everything still in progress, oldest
+// first, then the video in that collection that finished most recently.
+function dashboard_jobs(string $collection = ''): array
 {
-    $active = db()->query("SELECT * FROM jobs WHERE status != 'completed' ORDER BY created_at ASC, id ASC")->fetchAll();
-    $finished = db()->query("SELECT * FROM jobs WHERE status = 'completed' ORDER BY finished_at DESC, created_at DESC, id DESC LIMIT 1")->fetch();
-    $jobs = $active;
-    if ($finished) {
-        $jobs[] = $finished;
+    $empty = [
+        'jobs' => [],
+        'total' => 0,
+        'limit' => 0,
+        'offset' => 0,
+    ];
+    $collection = trim($collection);
+    if ($collection === '') {
+        return $empty;
+    }
+    [$clause, $params] = jobs_in_collection_clause($collection);
+    $active = db()->prepare("SELECT * FROM jobs WHERE status != 'completed' AND $clause ORDER BY created_at ASC, id ASC");
+    $active->execute($params);
+    $jobs = $active->fetchAll();
+    $finished = db()->prepare("SELECT * FROM jobs WHERE status = 'completed' AND $clause ORDER BY finished_at DESC, created_at DESC, id DESC LIMIT 1");
+    $finished->execute($params);
+    $row = $finished->fetch();
+    if ($row) {
+        $jobs[] = $row;
     }
     return [
         'jobs' => $jobs,
@@ -836,8 +1450,12 @@ function dashboard_jobs(): array
 
 function list_collections(): array
 {
-    $statement = db()->query('SELECT collection FROM placements GROUP BY collection COLLATE NOCASE ORDER BY collection');
-    return array_column($statement->fetchAll(), 'collection');
+    $visible = visible_collection_slugs();
+    if ($visible !== null) {
+        return $visible;
+    }
+    $statement = db()->query('SELECT slug FROM collections ORDER BY slug');
+    return array_column($statement->fetchAll(), 'slug');
 }
 
 // Every key in one collection, and the video that key points at now.
@@ -848,7 +1466,10 @@ function list_collection(string $name): ?array
     } catch (InvalidArgumentException) {
         return null;
     }
-    $statement = db()->prepare('SELECT collection FROM placements WHERE collection = ? COLLATE NOCASE LIMIT 1');
+    if (!collection_is_visible($name)) {
+        return null;
+    }
+    $statement = db()->prepare('SELECT collection FROM placements WHERE collection = ? LIMIT 1');
     $statement->execute([$name]);
     $collection = $statement->fetchColumn();
     if (!is_string($collection)) {
@@ -881,13 +1502,13 @@ function collection_playlist(string $name): ?array
     } catch (InvalidArgumentException) {
         return null;
     }
-    $statement = db()->prepare('SELECT collection FROM placements WHERE collection = ? COLLATE NOCASE LIMIT 1');
+    $statement = db()->prepare('SELECT collection FROM placements WHERE collection = ? LIMIT 1');
     $statement->execute([$name]);
     $collection = $statement->fetchColumn();
     if (!is_string($collection)) {
         return null;
     }
-    $statement = db()->prepare('SELECT p.logical_key, j.id, j.title, j.description, j.tags, j.original_name, j.status, j.stage, j.progress, j.duration, j.captions, j.error, j.created_at, j.started_at, j.finished_at, j.updated_at, j.views FROM placements p JOIN jobs j ON j.id = p.job_id WHERE p.collection = ? AND j.status = ? ORDER BY p.logical_key COLLATE NOCASE');
+    $statement = db()->prepare('SELECT p.logical_key, j.id, j.title, j.description, j.tags, j.original_name, j.status, j.stage, j.progress, j.duration, j.captions, j.error, j.created_at, j.started_at, j.finished_at, j.updated_at, j.views FROM placements p JOIN jobs j ON j.id = p.job_id WHERE p.collection = ? AND j.status = ? ORDER BY p.logical_key');
     $statement->execute([$collection, 'completed']);
     $url = public_base_url();
     $videos = [];
@@ -927,9 +1548,13 @@ function search_collections(string $query): array
     if ($prefix === null) {
         return [];
     }
-    $statement = db()->prepare('SELECT collection FROM placements WHERE collection LIKE ? COLLATE NOCASE GROUP BY collection COLLATE NOCASE ORDER BY collection LIMIT 8');
+    $statement = db()->prepare('SELECT collection FROM placements WHERE collection LIKE ? GROUP BY collection ORDER BY collection LIMIT 8');
     $statement->execute([$prefix . '%']);
-    return array_column($statement->fetchAll(), 'collection');
+    $names = array_column($statement->fetchAll(), 'collection');
+    if (visible_collection_slugs() === null) {
+        return $names;
+    }
+    return array_values(array_filter($names, 'collection_is_visible'));
 }
 
 function search_keys(string $collection, string $query): array
@@ -941,12 +1566,15 @@ function search_keys(string $collection, string $query): array
     if ($prefix === null) {
         return [];
     }
+    if (!collection_is_visible($collection)) {
+        return [];
+    }
     try {
         $collection = canonical_collection($collection);
     } catch (InvalidArgumentException) {
         return [];
     }
-    $statement = db()->prepare('SELECT logical_key FROM placements WHERE collection = ? AND logical_key LIKE ? COLLATE NOCASE ORDER BY logical_key LIMIT 8');
+    $statement = db()->prepare('SELECT logical_key FROM placements WHERE collection = ? AND logical_key LIKE ? ORDER BY logical_key LIMIT 8');
     $statement->execute([$collection, $prefix . '%']);
     return array_column($statement->fetchAll(), 'logical_key');
 }
@@ -1010,13 +1638,13 @@ function content_dir(string $kind, string $id): string
     return rtrim(pathof('storage'), '/') . '/' . $kind . '/' . content_rel($id);
 }
 
-// Local disk, next to the SQLite file. Survives staging cleanup and publication.
+// Local disk, next to the worker lock. Survives staging cleanup and publication.
 function job_log_path(string $id): string
 {
     if (!is_content_id($id)) {
         throw new InvalidArgumentException('Invalid content id');
     }
-    $dir = dirname(pathof('database')) . '/logs';
+    $dir = dirname(pathof('lock_file')) . '/logs';
     if (!is_dir($dir) && !mkdir($dir, 0770, true)) {
         throw new RuntimeException('Could not create log directory');
     }
@@ -1029,7 +1657,7 @@ function job_log_tail(string $id, int $max = 240): ?string
     if (!is_content_id($id)) {
         return null;
     }
-    $path = dirname(pathof('database')) . '/logs/' . $id . '.log';
+    $path = dirname(pathof('lock_file')) . '/logs/' . $id . '.log';
     if (!is_file($path)) {
         return null;
     }
@@ -1292,40 +1920,46 @@ function delete_caption_track(string $id, string $language): void
     }
 }
 
-// Keep one original per SHA-256. A finished match is returned as-is.
-// A failed or changed match is queued again; the worker replaces its output from staging.
-function create_job(string $source, string $original, string $title, bool $captions): array
+// A file already in a collection folder is the copy the worker reads.
+// collectionsRel copies an outside file into that collection. A file with no
+// collection is refused. A finished match is returned as-is. A failed match is queued again.
+function create_job(string $source, string $original, string $title, bool $captions, ?string $collectionsRel = null): array
 {
     require_media_mount();
-    $id = hash_file('sha256', $source);
+    $real = realpath($source);
+    if ($real === false || !is_file($real) || !is_readable($real)) {
+        throw new RuntimeException('Could not read source file');
+    }
+
+    $wroteFile = false;
+    if (path_in_collections($real)) {
+        if (collection_slug_of_path($real) === null) {
+            throw new InvalidArgumentException('Choose a collection');
+        }
+        $destination = $real;
+    } elseif ($collectionsRel !== null && $collectionsRel !== '') {
+        $collectionsRel = collections_relative($collectionsRel);
+        $parts = explode('/', $collectionsRel, 2);
+        $slug = collection_by_slug($parts[0]);
+        $rest = $parts[1] ?? '';
+        if (!$slug || $rest === '') {
+            throw new InvalidArgumentException('Unknown collection');
+        }
+        $collectionsRel = $slug['slug'] . '/' . $rest;
+        $collectionsDest = collections_root() . '/' . $collectionsRel;
+        $replaced = is_file($collectionsDest);
+        $destination = place_collection_file($real, $collectionsRel);
+        $wroteFile = !$replaced;
+    } else {
+        throw new InvalidArgumentException('Choose a collection');
+    }
+
+    $id = hash_file('sha256', $destination);
     if ($id === false) {
         throw new RuntimeException('Could not hash source file');
     }
-
-    $extension = strtolower(pathinfo($original, PATHINFO_EXTENSION));
-    if (!in_array($extension, ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'mpg', 'mpeg'], true)) {
-        $extension = 'bin';
-    }
-    $targetDir = content_dir('originals', $id);
-    $destination = $targetDir . '/' . $id . '.' . $extension;
-    $existingFile = existing_original($targetDir, $id);
-    $wroteFile = false;
-    if ($existingFile !== null) {
-        $destination = $existingFile;
-    } else {
-        if (!is_dir($targetDir) && !mkdir($targetDir, 0770, true)) {
-            throw new RuntimeException('Could not create original directory');
-        }
-        $partial = $targetDir . '/' . $id . '.partial';
-        if (!copy($source, $partial)) {
-            throw new RuntimeException('Could not import source file');
-        }
-        if (!rename($partial, $destination)) {
-            @unlink($partial);
-            throw new RuntimeException('Could not store original file');
-        }
-        $wroteFile = true;
-    }
+    $bytes = filesize($destination);
+    $bytes = $bytes === false ? null : (int) $bytes;
 
     $existing = job_by_id($id);
     if ($existing) {
@@ -1334,16 +1968,21 @@ function create_job(string $source, string $original, string $title, bool $capti
         }
         $sameCaptions = (int) $existing['captions'] === ($captions ? 1 : 0);
         if ($existing['status'] === 'completed' && $sameCaptions) {
+            if (path_in_collections($destination) && (string) $existing['source_path'] !== $destination) {
+                $statement = db()->prepare('UPDATE jobs SET source_path=?, source_bytes=?, original_name=?, updated_at=CURRENT_TIMESTAMP WHERE id=?');
+                $statement->execute([$destination, $bytes, $original, $id]);
+                return job_by_id($id);
+            }
             return $existing;
         }
-        $statement = db()->prepare("UPDATE jobs SET title=?, original_name=?, source_path=?, captions=?, status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
-        $statement->execute([$title, $original, $destination, $captions ? 1 : 0, $id]);
+        $statement = db()->prepare("UPDATE jobs SET title=?, original_name=?, source_path=?, source_bytes=?, captions=?, status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
+        $statement->execute([$title, $original, $destination, $bytes, $captions ? 1 : 0, $id]);
         return job_by_id($id);
     }
 
-    $statement = db()->prepare('INSERT INTO jobs (id,title,original_name,source_path,captions) VALUES (?,?,?,?,?)');
+    $statement = db()->prepare('INSERT INTO jobs (id,title,original_name,source_path,source_bytes,captions) VALUES (?,?,?,?,?,?)');
     try {
-        $statement->execute([$id, $title, $original, $destination, $captions ? 1 : 0]);
+        $statement->execute([$id, $title, $original, $destination, $bytes, $captions ? 1 : 0]);
     } catch (Throwable $error) {
         if ($wroteFile) {
             @unlink($destination);
@@ -1353,47 +1992,231 @@ function create_job(string $source, string $original, string $title, bool $capti
     return job_by_id($id);
 }
 
-function existing_original(string $directory, string $id): ?string
+// A video already sitting in a collection. The path is relative to that folder.
+function collection_source_file(string $slug, string $relative): string
 {
-    if (!is_dir($directory)) {
-        return null;
+    $slug = require_collection($slug);
+    $relative = collections_relative($relative);
+    $root = ensure_collection_dir($slug);
+    $real = realpath($root . '/' . $relative);
+    if ($real === false || !is_file($real) || !is_readable($real) || !str_starts_with($real, $root . '/')) {
+        throw new InvalidArgumentException('That file is not in the collection');
     }
-    foreach (scandir($directory) as $name) {
-        if (str_starts_with($name, $id . '.') && !str_ends_with($name, '.partial')) {
-            return $directory . '/' . $name;
-        }
-    }
-    return null;
+    return $real;
 }
 
-// Accept a server path only when its realpath is under a configured import root.
-function safe_import(string $given): string
+// Titles and logical keys from media.yaml in the collection and one folder down.
+// A broken catalog is skipped. The videos still list, without those names.
+function collection_catalog_meta(string $collectionDir): array
 {
-    $real = realpath($given);
-    if ($real === false || !is_file($real) || !is_readable($real)) {
-        throw new InvalidArgumentException('Source file missing or unreadable');
+    $catalogs = [];
+    if (is_file($collectionDir . '/media.yaml')) {
+        $catalogs[] = $collectionDir . '/media.yaml';
     }
-    foreach (cfg()['paths']['imports'] as $root) {
-        $prefix = realpath($root);
-        if ($prefix !== false && str_starts_with($real, rtrim($prefix, '/') . '/')) {
-            return $real;
+    $nested = [];
+    $handle = opendir($collectionDir);
+    if ($handle !== false) {
+        while (($name = readdir($handle)) !== false) {
+            if ($name === '.' || $name === '..' || str_starts_with($name, '.')) {
+                continue;
+            }
+            $yaml = $collectionDir . '/' . $name . '/media.yaml';
+            if (is_file($yaml)) {
+                $nested[] = $yaml;
+            }
         }
+        closedir($handle);
     }
-    throw new InvalidArgumentException('Source must be within a configured import directory');
-}
-
-// Files sitting in the configured import folders. The dashboard lists these so an
-// admin can enqueue one without uploading it again. One level deep, newest first.
-function list_import_files(): array
-{
-    $files = [];
-    $seen = [];
-    foreach (cfg()['paths']['imports'] as $root) {
-        $prefix = realpath($root);
-        if ($prefix === false || !is_dir($prefix)) {
+    sort($nested, SORT_STRING);
+    $meta = [];
+    foreach (array_merge($catalogs, $nested) as $catalog) {
+        $text = file_get_contents($catalog);
+        if (!is_string($text)) {
             continue;
         }
-        $handle = opendir($prefix);
+        try {
+            $doc = parse_media_yaml($text);
+        } catch (InvalidArgumentException) {
+            continue;
+        }
+        if (!isset($doc['entries']) || !is_array($doc['entries'])) {
+            continue;
+        }
+        $courseDir = dirname($catalog);
+        $prefix = $courseDir === $collectionDir ? '' : substr($courseDir, strlen($collectionDir) + 1) . '/';
+        foreach ($doc['entries'] as $raw => $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $relative = str_replace('\\', '/', trim((string) $raw));
+            if (str_starts_with($relative, './')) {
+                $relative = substr($relative, 2);
+            }
+            if ($relative === '' || str_starts_with($relative, '/')) {
+                continue;
+            }
+            try {
+                $relative = collections_relative($prefix . $relative);
+            } catch (InvalidArgumentException) {
+                continue;
+            }
+            $title = trim(is_scalar($entry['title'] ?? null) ? (string) $entry['title'] : '');
+            $key = trim(is_scalar($entry['logical_key'] ?? null) ? (string) $entry['logical_key'] : '');
+            $meta[$relative] = ['title' => $title, 'logical_key' => $key];
+        }
+    }
+    return $meta;
+}
+
+// Name and length only. A file is new when it is in the folder and no queued,
+// processing, or completed job has that path and that byte length. Process still hashes.
+function collection_catalog_census(string $slug): array
+{
+    $slug = require_collection($slug);
+    $base = realpath(collections_root() . '/' . $slug);
+    $counts = ['new' => 0, 'missing' => 0];
+    if ($base === false) {
+        return $counts;
+    }
+    $prefix = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $base . '/');
+    $statement = db()->prepare('SELECT id, source_path, status, source_bytes FROM jobs WHERE source_path LIKE ? ESCAPE \'\\\\\'');
+    $statement->execute([$prefix . '%']);
+    $jobs = [];
+    foreach ($statement->fetchAll() as $row) {
+        $jobs[(string) $row['source_path']][] = $row;
+    }
+    $extensions = video_extensions();
+    $stamp = db()->prepare('UPDATE jobs SET source_bytes=? WHERE id=? AND source_bytes IS NULL');
+    foreach (array_keys(collection_catalog_meta($base)) as $relative) {
+        $extension = strtolower(pathinfo($relative, PATHINFO_EXTENSION));
+        if (!in_array($extension, $extensions, true)) {
+            continue;
+        }
+        $path = $base . '/' . $relative;
+        if (is_link($path) || !is_file($path)) {
+            $counts['missing']++;
+            continue;
+        }
+        $real = realpath($path);
+        $size = $real === false ? false : filesize($real);
+        if ($real === false || $size === false || !str_starts_with($real, $base . '/')) {
+            $counts['missing']++;
+            continue;
+        }
+        $known = false;
+        foreach ($jobs[$real] ?? [] as $job) {
+            if (!in_array((string) $job['status'], ['queued', 'processing', 'completed'], true)) {
+                continue;
+            }
+            if ($job['source_bytes'] === null) {
+                $stamp->execute([(int) $size, $job['id']]);
+                $known = true;
+                break;
+            }
+            if ((int) $job['source_bytes'] === (int) $size) {
+                $known = true;
+                break;
+            }
+        }
+        if (!$known) {
+            $counts['new']++;
+        }
+    }
+    return $counts;
+}
+
+function catalog_census_text(array $census): string
+{
+    $new = (int) ($census['new'] ?? 0);
+    $missing = (int) ($census['missing'] ?? 0);
+    $text = $new === 0
+        ? 'No new files by name and length.'
+        : $new . ($new === 1 ? ' file is new or a different length.' : ' files are new or a different length.');
+    if ($missing > 0) {
+        $text .= ' ' . $missing . ' named ' . ($missing === 1 ? 'file is' : 'files are') . ' not in the folder.';
+    }
+    return $text;
+}
+
+// Jobs whose source file is already inside this collection. The menu uses this so an
+// encoded video is not offered for encoding again. A newer mtime means the file changed.
+function collection_handled_paths(string $base): array
+{
+    $prefix = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $base . '/');
+    $statement = db()->prepare('SELECT source_path, status, UNIX_TIMESTAMP(finished_at) AS finished, UNIX_TIMESTAMP(updated_at) AS updated FROM jobs WHERE source_path LIKE ?');
+    $statement->execute([$prefix . '%']);
+    $handled = [];
+    foreach ($statement->fetchAll() as $row) {
+        $path = (string) $row['source_path'];
+        $when = $row['finished'] !== null ? (int) $row['finished'] : (int) $row['updated'];
+        $busy = in_array((string) $row['status'], ['queued', 'processing'], true);
+        if (!isset($handled[$path])) {
+            $handled[$path] = ['when' => $when, 'busy' => $busy];
+            continue;
+        }
+        $handled[$path]['when'] = max($handled[$path]['when'], $when);
+        $handled[$path]['busy'] = $handled[$path]['busy'] || $busy;
+    }
+    return $handled;
+}
+
+// A media.yaml in the collection, or one folder down, means the yaml drives that collection.
+function collection_has_catalog(string $slug): bool
+{
+    $slug = require_collection($slug);
+    $root = collections_root() . '/' . $slug;
+    if (!is_dir($root)) {
+        return false;
+    }
+    $base = realpath($root);
+    if ($base === false) {
+        return false;
+    }
+    if (is_file($base . '/media.yaml')) {
+        return true;
+    }
+    $handle = opendir($base);
+    if ($handle === false) {
+        return false;
+    }
+    while (($name = readdir($handle)) !== false) {
+        if ($name === '.' || $name === '..' || str_starts_with($name, '.')) {
+            continue;
+        }
+        if (is_file($base . '/' . $name . '/media.yaml')) {
+            closedir($handle);
+            return true;
+        }
+    }
+    closedir($handle);
+    return false;
+}
+
+// Videos in the collection that do not already have a job. Dropping a file here does not queue it.
+function video_extensions(): array
+{
+    return ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'mpg', 'mpeg'];
+}
+
+function list_collection_files(string $slug): array
+{
+    $slug = require_collection($slug);
+    $root = collections_root() . '/' . $slug;
+    if (!is_dir($root)) {
+        return [];
+    }
+    $base = realpath($root);
+    if ($base === false) {
+        return [];
+    }
+    $named = collection_catalog_meta($base);
+    $handled = collection_handled_paths($base);
+    $extensions = video_extensions();
+    $paths = [];
+    $stack = [$base];
+    while ($stack !== []) {
+        $dir = array_pop($stack);
+        $handle = opendir($dir);
         if ($handle === false) {
             continue;
         }
@@ -1401,45 +2224,49 @@ function list_import_files(): array
             if ($name === '.' || $name === '..' || str_starts_with($name, '.')) {
                 continue;
             }
-            $path = $prefix . '/' . $name;
-            if (!is_file($path) || !is_readable($path)) {
+            $path = $dir . '/' . $name;
+            if (is_link($path)) {
+                continue;
+            }
+            if (is_dir($path)) {
+                $stack[] = $path;
+                continue;
+            }
+            if (!is_file($path) || str_ends_with($name, '.partial')) {
+                continue;
+            }
+            $extension = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+            if (!in_array($extension, $extensions, true)) {
                 continue;
             }
             $real = realpath($path);
-            if ($real === false || !str_starts_with($real, $prefix . '/')) {
+            if ($real === false || !is_readable($real) || !str_starts_with($real, $base . '/')) {
                 continue;
             }
-            if (isset($seen[$real])) {
-                continue;
-            }
-            $seen[$real] = true;
-            $files[] = [
-                'path' => $real,
-                'name' => basename($real),
-                'bytes' => (int) (filesize($real) ?: 0),
-                'mtime' => (int) (filemtime($real) ?: 0),
-            ];
+            $paths[] = $real;
         }
         closedir($handle);
     }
-    usort($files, function (array $a, array $b): int {
-        return $b['mtime'] <=> $a['mtime'] ?: strcmp($a['name'], $b['name']);
-    });
-    if (count($files) > 500) {
-        $files = array_slice($files, 0, 500);
+    sort($paths, SORT_STRING);
+    $files = [];
+    foreach ($paths as $real) {
+        $known = $handled[$real] ?? null;
+        $mtime = (int) (filemtime($real) ?: 0);
+        if ($known !== null && ($known['busy'] || $known['when'] >= $mtime)) {
+            continue;
+        }
+        $relative = substr($real, strlen($base) + 1);
+        $meta = $named[$relative] ?? ['title' => '', 'logical_key' => ''];
+        $title = (string) $meta['title'];
+        $shown = ($title !== '' ? $title . ' — ' : '') . $relative;
+        $files[] = [
+            'path' => $relative,
+            'bytes' => (int) (filesize($real) ?: 0),
+            'title' => $title,
+            'logical_key' => (string) $meta['logical_key'],
+            'label' => $shown . ' (' . format_bytes((int) (filesize($real) ?: 0)) . ')',
+        ];
     }
-    $counts = [];
-    foreach ($files as $file) {
-        $counts[$file['name']] = ($counts[$file['name']] ?? 0) + 1;
-    }
-    foreach ($files as &$file) {
-        $shown = $counts[$file['name']] > 1
-            ? basename(dirname($file['path'])) . '/' . $file['name']
-            : $file['name'];
-        $file['label'] = $shown . ' (' . format_bytes($file['bytes']) . ')';
-        unset($file['mtime']);
-    }
-    unset($file);
     return $files;
 }
 
@@ -1462,7 +2289,10 @@ function update_job(string $id, string $status, string $stage, float $percent, ?
     $statement->execute([$status, $stage, max(0, min(100, $percent)), $error, $id]);
 }
 
-// Remove the copied original, any in-progress work, the published HLS, and the job row.
+// Remove in-progress work, the published HLS, and the job row.
+// Files under collections/ are the tenant's pre-encoded folder and are not removed here.
+// A collection file that vanishes does not come through this function, so the
+// published video stays until someone deletes the job on purpose.
 // The caller must refuse a job that is still processing.
 function delete_job(array $job): void
 {
@@ -1507,6 +2337,9 @@ function remove_job_dir(string $storage, string $kind, string $id): void
     $prefix = $storage . '/' . $kind . '/';
     if ($real === false || !str_starts_with($real, $prefix)) {
         throw new RuntimeException('Refusing to delete outside storage');
+    }
+    if (path_in_collections($real)) {
+        throw new RuntimeException('Refusing to delete a collection file');
     }
     remove_tree($real);
 }

@@ -114,7 +114,7 @@ $play = public_base_url();
 
     <section id="upload">
         <h2>Upload a file</h2>
-        <p><code>POST /api/uploads</code> as multipart form data. <code>collection</code> and <code>logical_key</code> are optional, and they have to be sent together. Letters, numbers, dots, underscores, and hyphens only, as in <code>PY4E</code> and <code>01_02_Intro</code>. Omit <code>captions</code> to skip Whisper. A finished copy of the same bytes comes back with <code>status</code> <code>completed</code> instead of being queued again.</p>
+        <p><code>POST /api/uploads</code> as multipart form data. <code>collection</code> is required. <code>logical_key</code> is optional. Letters, numbers, dots, underscores, and hyphens only, as in <code>PY4E</code> and <code>01_02_Intro</code>. Omit <code>captions</code> to skip Whisper. The file is stored in that collection's folder. A finished copy of the same bytes comes back with <code>status</code> <code>completed</code> instead of being queued again.</p>
         <?php example(
             <<<'SH'
             curl -sS -H "Authorization: Bearer $TOKEN" \
@@ -161,18 +161,19 @@ $play = public_base_url();
     </section>
 
     <section id="import">
-        <h2>Enqueue a file already on the server</h2>
-        <p><code>POST /api/jobs</code> copies a path that is already under <code>paths.imports</code>. The request body is JSON. <code>GET /api/imports</code> lists the files in those folders, which is the incoming menu on the dashboard.</p>
+        <h2>Enqueue a file already in a collection</h2>
+        <p>When the collection has a <code>media.yaml</code>, that same <code>GET</code> includes <code>census</code>. <code>new</code> is files in the folder whose name and length do not match a job. <code>missing</code> is names with no file. It does not read the video. <code>POST /api/collections/{collection}/files</code> stores a video in that collection and does not queue it. The file then appears in <code>GET /api/collections/{collection}/files</code> until it has a job. <code>POST /api/jobs</code> queues a video that is already under <code>collections/{collection}/</code>. <code>source</code> is the path relative to that folder. The file stays where it is. An empty <code>title</code> uses the title from <code>media.yaml</code> when that file names the video, otherwise the file name. Copying a file into the folder does not queue it.</p>
+        <p><code>POST /api/collections/{collection}/queue</code> starts a scan of <code>media.yaml</code> in that collection and returns immediately. <code>GET</code> the same path for <code>running</code> and the scan output. A video that already has a job, including a queued, processing, completed, or failed job, is left alone. This is the same scan as <code>php bin/start-inbox.php collections/{collection} --enqueue</code>.</p>
         <?php example(
             <<<'SH'
             curl -sS -H "Authorization: Bearer $TOKEN" \
               -H "Content-Type: application/json" \
-              -d '{"source":"/efs/video-imports/lecture.mp4","title":"Lecture 1","collection":"DJ4E","logical_key":"02_03_Lesson","captions":true}' \
+              -d '{"source":"lesson-01/lecture.mp4","title":"Lecture 1","collection":"DJ4E","logical_key":"02_03_Lesson","captions":true}' \
               "$BASE/api/jobs"
             SH,
             <<<'PY'
             body = json.dumps({
-                "source": "/efs/video-imports/lecture.mp4",
+                "source": "lesson-01/lecture.mp4",
                 "title": "Lecture 1",
                 "collection": "DJ4E",
                 "logical_key": "02_03_Lesson",

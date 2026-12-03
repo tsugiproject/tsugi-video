@@ -11,7 +11,7 @@ if (!is_content_id($id)) {
     exit('Not found');
 }
 $job = job_by_id($id);
-if (!$job) {
+if (!$job || !job_is_visible($job)) {
     http_response_code(404);
     exit('Not found');
 }
@@ -32,7 +32,7 @@ if ($ready) {
         rsort($renditions, SORT_NUMERIC);
     }
 }
-$logPath = dirname(pathof('database')) . '/logs/' . $id . '.log';
+$logPath = job_log_path($id);
 $log = '';
 if (is_file($logPath)) {
     $text = file_get_contents($logPath);

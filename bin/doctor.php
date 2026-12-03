@@ -5,7 +5,7 @@ require dirname(__DIR__) . '/src/bootstrap.php';
 
 $errors = 0;
 
-foreach (['pdo_sqlite', 'fileinfo'] as $extension) {
+foreach (['pdo_mysql', 'fileinfo'] as $extension) {
     $ok = extension_loaded($extension);
     echo ($ok ? 'OK' : 'FAIL') . " PHP $extension\n";
     if (!$ok) {
@@ -13,9 +13,13 @@ foreach (['pdo_sqlite', 'fileinfo'] as $extension) {
     }
 }
 
-foreach (['storage', 'database', 'lock_file'] as $key) {
+$mysql = mysql_config();
+echo 'mysql: ' . $mysql['dsn'] . "\n";
+
+foreach (['storage', 'lock_file'] as $key) {
     echo $key . ': ' . pathof($key) . "\n";
 }
+echo 'collections: ' . collections_root() . "\n";
 
 foreach (['ffmpeg', 'ffprobe', 'whisper'] as $key) {
     $binary = pathof($key);
@@ -42,6 +46,14 @@ try {
 $storage = pathof('storage');
 $writable = is_dir($storage) && is_writable($storage);
 echo ($writable ? 'OK' : 'WARN') . " storage writable\n";
+
+try {
+    db()->query('SELECT 1');
+    echo "OK mysql\n";
+} catch (Throwable $error) {
+    echo 'FAIL mysql: ' . $error->getMessage() . "\n";
+    $errors++;
+}
 
 $inbox = pathof('inbox');
 if ($inbox === '') {
