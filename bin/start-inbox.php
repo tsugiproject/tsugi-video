@@ -29,11 +29,13 @@ the videos that file names (paths are relative to the media.yaml folder,
 including subfolders), a whisper vocabulary file, and a whisper replacements
 file. A media.yaml one folder down is a separate course.
 
-A run only reports what it would queue. Pass --enqueue to copy videos and
-change the queue.
+A run only reports what it would queue. Pass --enqueue to queue videos.
+A file already under {storage}/collections is encoded from that path. A file
+outside collections, with a collection name, is copied to
+collections/{collection}/{relative path} and encoded from there.
 
   PATH           Drop folder for this run. Omit it to use paths.inbox in config.php
-  --enqueue      Copy new videos into storage and queue them
+  --enqueue      Store new videos in collections and queue them
   --dry-run      Report only. This is already the default
   --limit N      Queue at most N new videos (0 means no limit)
 
@@ -145,9 +147,9 @@ function inbox_directory(string $given): string
 
 function prepare_database_dir(): void
 {
-    $dir = dirname(pathof('database'));
+    $dir = dirname(pathof('lock_file'));
     if ($dir === '' || $dir === '.') {
-        throw new RuntimeException('Database path is missing');
+        throw new RuntimeException('Lock file path is missing');
     }
     if (!is_dir($dir) && !mkdir($dir, 0770, true) && !is_dir($dir)) {
         throw new RuntimeException('Could not create ' . $dir);
@@ -157,7 +159,7 @@ function prepare_database_dir(): void
 /** @return resource */
 function hold_inbox_lock()
 {
-    $handle = fopen(dirname(pathof('database')) . '/inbox.lock', 'c');
+    $handle = fopen(dirname(pathof('lock_file')) . '/inbox.lock', 'c');
     if (!$handle || !flock($handle, LOCK_EX | LOCK_NB)) {
         fwrite(STDERR, "Another start-inbox is already running.\n");
         exit(0);
@@ -446,8 +448,15 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         if ($tagList !== []) {
             out('      tags ' . implode(', ', $tagList));
         }
-        $collection = scalar_text($entry['collection'] ?? '');
         $key = scalar_text($entry['logical_key'] ?? '');
+        $collection = scalar_text($entry['collection'] ?? '');
+        // A media.yaml inside a collection folder does not have to repeat the collection name.
+        if ($collection === '' && $key !== '') {
+            $inside = collection_slug_of_path($path);
+            if ($inside !== null) {
+                $collection = $inside;
+            }
+        }
         $place = false;
         if ($collection !== '' || $key !== '') {
             try {
@@ -488,6 +497,12 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
             }
         }
 
+        if (!$place && collection_slug_of_path($path) === null) {
+            out('skip  no collection  ' . $relative);
+            $totals['skipped']++;
+            continue;
+        }
+
         $slot = $place ? $collection . '/' . $key . '  ' : '';
         if ($dry) {
             $totals['queued']++;
@@ -496,7 +511,8 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
             continue;
         }
 
-        $job = create_job($path, $relative, $title, true);
+        $collectionsRel = $place ? $collection . '/' . $relative : null;
+        $job = create_job($path, $relative, $title, true, $collectionsRel);
         store_job_description($job['id'], $description);
         store_job_tags($job['id'], $tags);
         if ($place) {

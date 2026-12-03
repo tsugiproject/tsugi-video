@@ -5,9 +5,9 @@ Start by reading README.md and config.example.php. The application deliberately 
 ## Current boundaries
 
 - Public Apache document root is `public/`; static HLS is exposed via Apache Alias `/media/` pointing at configured `storage/media`.
-- Private `config.php`, sqlite DB, source originals and processing work are never under the public root.
+- Private `config.php`, source originals, and processing work are never under the public root. The queue is MySQL.
 - API, dashboard, player and worker reuse `src/bootstrap.php`.
-- Worker is scheduled via cron or launchd; one job per invocation. A PHP file lock prevents overlap. `BEGIN IMMEDIATE` claims an eligible job.
+- Worker is scheduled via cron or launchd; one job per invocation. A PHP file lock prevents overlap. A MySQL `SELECT ... FOR UPDATE` claims an eligible job.
 
 ## Priority follow-ups
 
@@ -22,4 +22,4 @@ Start by reading README.md and config.example.php. The application deliberately 
 
 ## One important operational constraint
 
-`config.php` includes base URL and host-specific paths. Keep internal SQLite DB and worker lock on local disk, media on EFS or a USB 3 volume. New installations should run `php bin/doctor.php` before touching media. Never assume missing `/Volumes/...` is a valid drive, because macOS can recreate the mountpoint as an ordinary local directory.
+`config.php` includes base URL and host-specific paths. Keep MySQL and the worker lock off the media volume. Media, including the pre-encoded collections tree, goes on EFS or a USB 3 volume. New installations should run `php bin/doctor.php` before touching media. Never assume missing `/Volumes/...` is a valid drive, because macOS can recreate the mountpoint as an ordinary local directory.

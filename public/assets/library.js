@@ -48,11 +48,11 @@ async function loadCollections(){
  const r=await fetch(api('/api/collections'),{cache:'no-store'});
  if(!r.ok)return;
  const data=await r.json();
- const names=(data.collections||[]).join('\n');
+ const names=(data.mine?'mine:':'all:')+(data.collections||[]).join('\n');
  if(names===libraryNames)return;
  libraryNames=names;
  const selected=libraryCollection.value;
- libraryCollection.replaceChildren(new Option('All videos',''));
+ libraryCollection.replaceChildren(new Option(data.mine?'All my videos':'All videos',''));
  for(const name of data.collections||[]) libraryCollection.append(new Option(name,name));
  if([...(libraryCollection.options)].some(option=>option.value===selected)) libraryCollection.value=selected;
 }

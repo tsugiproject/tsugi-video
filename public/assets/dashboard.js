@@ -88,12 +88,15 @@ function suggest(input, source){
  });
  input.addEventListener('blur',()=>{closeTimer=setTimeout(close,150);});
 }
-suggest(document.querySelector('[name=collection]'),async q=>{
- const r=await fetch(api('/api/collections?q='+encodeURIComponent(q)),{cache:'no-store'});
- if(!r.ok)return [];
- const data=await r.json();
- return data.collections||[];
-});
+const collectionField=document.querySelector('[name=collection]');
+if(collectionField&&collectionField.tagName==='INPUT'){
+ suggest(collectionField,async q=>{
+  const r=await fetch(api('/api/collections?q='+encodeURIComponent(q)),{cache:'no-store'});
+  if(!r.ok)return [];
+  const data=await r.json();
+  return data.collections||[];
+ });
+}
 suggest(document.querySelector('[name=logical_key]'),async q=>{
  const collection=document.querySelector('[name=collection]').value.trim();
  if(!collection)return [];
@@ -102,46 +105,60 @@ suggest(document.querySelector('[name=logical_key]'),async q=>{
  const data=await r.json();
  return data.keys||[];
 });
-const incoming=document.getElementById('incoming');
-const enqueue=document.getElementById('enqueue');
-let incomingSig='';
-function syncSource(){
- enqueue.textContent=incoming.value?'Enqueue incoming file':'Upload and enqueue';
+function showCensus(data){
+ const line=document.getElementById('yaml-census');
+ if(!line) return;
+ const census=data&&data.catalog?data.census:null;
+ if(!census){line.textContent='';return;}
+ const fresh=Number(census.new)||0;
+ const missing=Number(census.missing)||0;
+ let text=fresh===0?'No new files by name and length.':fresh+' '+(fresh===1?'file is':'files are')+' new or a different length.';
+ if(missing) text+=' '+missing+' named '+(missing===1?'file is':'files are')+' not in the folder.';
+ line.textContent=text;
+}
+function showMode(catalog){
+ const chosen=!!(collectionField&&collectionField.value.trim());
+ document.getElementById('yaml-mode').hidden=!chosen||!catalog;
+ document.getElementById('file-mode').hidden=!chosen||catalog;
+ document.getElementById('pick-collection').hidden=chosen;
 }
 async function refreshIncoming(){
  try{
-  const r=await fetch(api('/api/imports'),{cache:'no-store'});
+  const collection=collectionField?collectionField.value.trim():'';
+  if(!collection){
+   showMode(false);
+   showCensus(null);
+   return;
+  }
+  const r=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/files'),{cache:'no-store'});
   if(!r.ok)return;
   const data=await r.json();
-  const files=data.files||[];
-  const sig=files.map(file=>file.path+'\t'+file.bytes).join('\n');
-  if(sig===incomingSig)return;
-  const selected=incoming.value;
-  incoming.replaceChildren();
-  const blank=document.createElement('option');
-  blank.value='';
-  blank.textContent=files.length?'Choose a file already on the server':'No files in the incoming folder';
-  incoming.append(blank);
-  for(const file of files){
-   const option=document.createElement('option');
-   option.value=file.path;
-   option.textContent=file.label;
-   incoming.append(option);
-  }
-  if(selected && [...incoming.options].some(option=>option.value===selected)) incoming.value=selected;
-  else if(selected && !fileInput.files.length) fileName.textContent='No file chosen';
-  incomingSig=sig;
-  syncSource();
- }catch(e){console.warn('Could not list incoming files',e)}
+  showMode(!!data.catalog);
+  showCensus(data);
+ }catch(e){console.warn('Could not read the collection',e)}
+}
+function selectedCollection(){
+ return collectionField?collectionField.value.trim():'';
 }
 async function refresh(){
  refreshIncoming();
  try{
-  const r=await fetch(api('/api/jobs?queue=1'),{cache:'no-store'}); if(!r.ok)return;
+  const collection=selectedCollection();
+  const query=collection?'&collection='+encodeURIComponent(collection):'';
+  const r=await fetch(api('/api/jobs?queue=1'+query),{cache:'no-store'}); if(!r.ok)return;
   const data=await r.json();
   const jobs=data.jobs||[];
   const counts=data.counts||{};
   for(const [key,n] of Object.entries(counts)){const el=document.getElementById('count-'+key);if(el)el.textContent=n;}
+  const note=document.getElementById('jobs-note');
+  if(note) note.textContent=(collection?collection+' · oldest first, plus the latest finished video':'Choose a collection')+' · refreshes every 5 seconds';
+  const empty=document.getElementById('jobs-empty');
+  const table=document.getElementById('jobs-table');
+  if(empty){
+   empty.hidden=jobs.length>0;
+   empty.textContent=collection?'No jobs in this collection yet.':'Choose a collection.';
+  }
+  if(table) table.hidden=jobs.length===0;
   const tbody=document.getElementById('jobs');tbody.replaceChildren();
   for(const j of jobs){
    const tr=document.createElement('tr');
@@ -162,33 +179,61 @@ const form=document.getElementById('upload');
 const fileInput=form.querySelector('input[type=file]');
 const fileName=document.getElementById('file-name');
 fileInput.addEventListener('change',()=>{
- if(fileInput.files[0]){incoming.value='';fileName.textContent=fileInput.files[0].name;}
- else if(!incoming.value) fileName.textContent='No file chosen';
- syncSource();
+ fileName.textContent=fileInput.files[0]?fileInput.files[0].name:'No file chosen';
 });
-incoming.addEventListener('change',()=>{
- if(incoming.value){fileInput.value='';fileName.textContent=incoming.selectedOptions[0].textContent;}
- else if(!fileInput.files.length) fileName.textContent='No file chosen';
- syncSource();
+if(collectionField) collectionField.addEventListener('change',()=>{refresh();});
+const queueYaml=document.getElementById('queue-yaml');
+function scanMessage(text, running){
+ if(running) return 'Scanning media.yaml…';
+ const queued=(text.match(/^Queued: (\d+)/m)||[])[1];
+ const missing=(text.match(/^Missing files: (\d+)/m)||[])[1];
+ const already=Number((text.match(/^Already queued: (\d+)/m)||[])[1]||0)+Number((text.match(/^Already processing: (\d+)/m)||[])[1]||0)+Number((text.match(/^Already completed: (\d+)/m)||[])[1]||0);
+ const error=(text.match(/^ERROR: (.*)$/m)||[])[1];
+ if(error) return error;
+ if(queued==null) return text.trim()?'Scan finished.':'Scanning media.yaml…';
+ let message='Queued '+queued+'.';
+ if(missing && missing!=='0') message+=' '+missing+' named files are not in the folder.';
+ if(already) message+=' '+already+' already had a job.';
+ return message;
+}
+async function readScan(collection){
+ const r=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/queue'),{cache:'no-store'});
+ const text=await r.text();
+ let data;
+ try{data=JSON.parse(text);}catch{throw new Error((text||'Could not read the scan').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,240));}
+ if(!r.ok) throw new Error(data.error||'Could not read the scan');
+ return data;
+}
+queueYaml.addEventListener('click',async()=>{
+ const output=document.getElementById('upload-status');
+ const collection=form.collection.value.trim();
+ if(!collection){output.textContent='Choose a collection.';return;}
+ queueYaml.disabled=true;
+ output.textContent='Scanning media.yaml…';
+ try{
+  const started=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/queue'),{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  const startedText=await started.text();
+  let data;
+  try{data=JSON.parse(startedText);}catch{throw new Error((startedText||'Could not queue media.yaml').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,240));}
+  if(!started.ok) throw new Error(data.error||'Could not queue media.yaml');
+  while(data.running){
+   await new Promise(resolve=>setTimeout(resolve,2000));
+   data=await readScan(collection);
+   output.textContent=scanMessage(data.output||'', true);
+  }
+  output.textContent=scanMessage(data.output||'', false);
+  refresh();
+ }catch(err){output.textContent=err.message;}
+ finally{queueYaml.disabled=false;}
 });
 form.addEventListener('submit',async e=>{
  e.preventDefault();const output=document.getElementById('upload-status');
- const source=incoming.value;
- if(!source && !fileInput.files.length){output.textContent='Choose a file to upload or an incoming file.';return;}
- output.textContent=source?'Enqueueing…':'Uploading…';
+ if(document.getElementById('file-mode').hidden){return;}
+ if(!fileInput.files.length){output.textContent='Choose a file to upload.';return;}
+ if(!form.collection.value.trim()){output.textContent='Choose a collection.';return;}
+ output.textContent='Uploading…';
  try{
-  let r;
-  if(source){
-   r=await fetch(api('/api/jobs'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-    source,
-    title:form.title.value.trim(),
-    collection:form.collection.value.trim(),
-    logical_key:form.logical_key.value.trim(),
-    captions:form.captions.checked
-   })});
-  }else{
-   r=await fetch(api('/api/uploads'),{method:'POST',body:new FormData(form)});
-  }
+  const r=await fetch(api('/api/uploads'),{method:'POST',body:new FormData(form)});
   const text=await r.text();
   let data;
   try{data=JSON.parse(text);}catch{throw new Error((text||'Upload failed').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,240));}
@@ -196,7 +241,11 @@ form.addEventListener('submit',async e=>{
   const slot=(data.placements||[])[0];
   const where=slot?slot.collection+'/'+slot.logical_key+' ':'';
   output.textContent=(data.status==='completed'?'Already available ':data.status==='queued'?'Queued ':'Saved ')+where+data.id;
-  form.reset();fileName.textContent='No file chosen';syncSource();refresh();
+  form.title.value='';
+  form.logical_key.value='';
+  fileInput.value='';
+  fileName.textContent='No file chosen';
+  refresh();
  }catch(err){output.textContent=err.message;}
 });
 document.querySelector('main').addEventListener('click', async (event) => {
@@ -221,7 +270,7 @@ document.querySelector('main').addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-delete]');
   if (!button) return;
   const title = button.dataset.title || 'this video';
-  if (!confirm('Delete "' + title + '"? This removes the original, the published files, the job, and any collection key that points at it.')) return;
+  if (!confirm('Delete "' + title + '"? This removes the published video, the job, and any collection key that points at it. The file in the collection stays.')) return;
   button.disabled = true;
   try {
     const r = await fetch(api('/api/jobs/' + button.dataset.delete), {method:'DELETE', headers:{'Content-Type':'application/json'}});

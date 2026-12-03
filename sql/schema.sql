@@ -1,34 +1,76 @@
+-- MySQL 8 / MariaDB. utf8mb4_unicode_ci keeps collection and key lookups case-insensitive.
+-- The collections tree on the media volume is not in this database. Deleting a row
+-- does not, by itself, remove a file in a collection.
+
 CREATE TABLE IF NOT EXISTS jobs (
- id TEXT PRIMARY KEY,
- title TEXT NOT NULL,
- description TEXT,
- tags TEXT,
- original_name TEXT NOT NULL,
- source_path TEXT NOT NULL,
- status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','processing','completed','failed')),
- stage TEXT NOT NULL DEFAULT 'queued',
- progress REAL NOT NULL DEFAULT 0,
- duration REAL,
- captions INTEGER NOT NULL DEFAULT 1,
- -- Whisper initial prompt, and the replacement rules applied to captions.vtt.
- caption_prompt TEXT,
- caption_replacements TEXT,
- error TEXT,
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- started_at TEXT,
- finished_at TEXT,
- updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- views INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS jobs_status_created ON jobs(status,created_at);
+  id CHAR(64) NOT NULL PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NULL,
+  tags TEXT NULL,
+  original_name TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  source_bytes BIGINT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'queued',
+  stage VARCHAR(16) NOT NULL DEFAULT 'queued',
+  progress DOUBLE NOT NULL DEFAULT 0,
+  duration DOUBLE NULL,
+  captions TINYINT NOT NULL DEFAULT 1,
+  caption_prompt TEXT NULL,
+  caption_replacements TEXT NULL,
+  error TEXT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  started_at DATETIME NULL,
+  finished_at DATETIME NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  views INT NOT NULL DEFAULT 0,
+  CONSTRAINT jobs_status CHECK (status IN ('queued','processing','completed','failed')),
+  KEY jobs_status_created (status, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- A collection plus a logical key points at one video. Uploading that pair again
--- moves the pointer to the new file. The previous file stays addressable by its hash.
+-- moves the pointer. The previous file stays addressable by its hash.
 CREATE TABLE IF NOT EXISTS placements (
- collection TEXT NOT NULL,
- logical_key TEXT NOT NULL,
- job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
- updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- PRIMARY KEY (collection, logical_key)
-);
-CREATE INDEX IF NOT EXISTS placements_job ON placements(job_id);
+  collection VARCHAR(64) NOT NULL,
+  logical_key VARCHAR(64) NOT NULL,
+  job_id CHAR(64) NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (collection, logical_key),
+  KEY placements_job (job_id),
+  CONSTRAINT placements_job FOREIGN KEY (job_id) REFERENCES jobs (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS users (
+  id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  google_sub VARCHAR(255) NOT NULL,
+  email VARCHAR(255) NOT NULL,
+  name VARCHAR(255) NOT NULL DEFAULT '',
+  is_super TINYINT NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY users_google_sub (google_sub),
+  KEY users_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- A person asks for a collection name. A superuser approves it. The slug is
+-- stored with the spelling they asked for; comparison is case-insensitive.
+CREATE TABLE IF NOT EXISTS applications (
+  id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  slug VARCHAR(64) NOT NULL,
+  note TEXT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'pending',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  decided_at DATETIME NULL,
+  CONSTRAINT applications_status CHECK (status IN ('pending','approved','rejected')),
+  CONSTRAINT applications_user FOREIGN KEY (user_id) REFERENCES users (id),
+  KEY applications_pending (status, created_at),
+  KEY applications_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Exists only after approval. owner_id is who may upload into the collection folder.
+CREATE TABLE IF NOT EXISTS collections (
+  slug VARCHAR(64) NOT NULL PRIMARY KEY,
+  owner_id INT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT collections_owner FOREIGN KEY (owner_id) REFERENCES users (id),
+  KEY collections_owner (owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

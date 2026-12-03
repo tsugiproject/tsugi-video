@@ -8,11 +8,24 @@ return [
     'admin_user' => 'admin',
     'admin_password' => 'CHANGE_ME_TO_A_LONG_PASSWORD',
     'api_token' => 'CHANGE_ME_TO_A_LONG_RANDOM_BEARER_TOKEN',
+    // Empty client id is dev mode: the login page asks for an email and dev_password.
+    // Set both Google values to require Google. Register the redirect URI {base_url}/login.php.
+    'google_client_id' => '',
+    'google_client_secret' => '',
+    'dev_password' => 'CHANGE_ME',
+    // These emails are superusers on each login. They approve collection names.
+    'super_users' => [],
+    'mysql' => [
+        'dsn' => 'mysql:host=127.0.0.1;port=3306;dbname=tsugi_video;charset=utf8mb4',
+        'user' => 'tsugi_video',
+        'password' => 'CHANGE_ME',
+    ],
     'paths' => [
-        'storage' => '/efs/video-server', // originals, work and published HLS; USB volume on macOS
+        // Collection files, encode work, and published HLS. USB volume on macOS.
+        // A collection's files live at {storage}/collections/{collection}/. The worker
+        // reads those files in place. Published HLS stays in {storage}/media.
+        'storage' => '/efs/video-server',
         'required_mount' => '/efs', // use '/Volumes/VideoDrive' on Mac, or null for local-only testing
-        'database' => __DIR__ . '/var/video.sqlite', // local disk, NOT EFS
-        'imports' => ['/efs/video-imports'], // only these roots accepted by path API
         'inbox' => null, // default drop folder for bin/start-inbox.php; pass a path to use another folder
         'ffmpeg' => 'ffmpeg',
         'ffprobe' => 'ffprobe',

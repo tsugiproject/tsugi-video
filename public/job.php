@@ -32,7 +32,7 @@ if ($ready) {
         rsort($renditions, SORT_NUMERIC);
     }
 }
-$logPath = dirname(pathof('database')) . '/logs/' . $id . '.log';
+$logPath = job_log_path($id);
 $log = '';
 if (is_file($logPath)) {
     $text = file_get_contents($logPath);
