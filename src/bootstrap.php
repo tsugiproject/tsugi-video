@@ -921,6 +921,38 @@ function collection_slug_of_path(string $path): ?string
     return $row ? (string) $row['slug'] : null;
 }
 
+// Same answer as collection_slug_of_path, read from the stored path. A deleted
+// source file still names its collection, so the owner keeps the job page.
+function collection_slug_of_stored_path(string $path): ?string
+{
+    $path = str_replace('\\', '/', $path);
+    if ($path === '' || str_contains($path, "\0")) {
+        return null;
+    }
+    $root = realpath(collections_root());
+    if ($root === false) {
+        return null;
+    }
+    $root = str_replace('\\', '/', $root);
+    if (!str_starts_with($path, $root . '/')) {
+        return null;
+    }
+    $rest = substr($path, strlen($root) + 1);
+    if ($rest === '' || str_contains($rest, '/../') || str_starts_with($rest, '../')) {
+        return null;
+    }
+    $slug = explode('/', $rest, 2)[0];
+    if ($slug === '' || $slug === '.' || $slug === '..') {
+        return null;
+    }
+    try {
+        $row = collection_by_slug($slug);
+    } catch (InvalidArgumentException) {
+        return null;
+    }
+    return $row ? (string) $row['slug'] : null;
+}
+
 function collections_relative(string $relative): string
 {
     $relative = str_replace('\\', '/', trim($relative));
@@ -1244,7 +1276,7 @@ function job_is_visible(array $job): bool
             return true;
         }
     }
-    $slug = collection_slug_of_path((string) ($job['source_path'] ?? ''));
+    $slug = collection_slug_of_stored_path((string) ($job['source_path'] ?? ''));
     return $slug !== null && collection_is_visible($slug);
 }
 
@@ -1322,16 +1354,23 @@ function list_jobs(array $options): array
         'views' => 'j.views',
     ][$sort] ?? 'j.created_at';
 
+    $visible = visible_collection_slugs();
     $where = [];
     $params = [];
     $query = trim((string) ($options['q'] ?? ''));
     if ($query !== '') {
         $like = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $query) . '%';
-        $where[] = "(j.id LIKE ? ESCAPE '!' OR j.title LIKE ? ESCAPE '!' OR j.original_name LIKE ? ESCAPE '!' OR EXISTS (SELECT 1 FROM placements s WHERE s.job_id = j.id AND (s.collection LIKE ? ESCAPE '!' OR s.logical_key LIKE ? ESCAPE '!')))";
-        array_push($params, $like, $like, $like, $like, $like);
+        $placement = "EXISTS (SELECT 1 FROM placements s WHERE s.job_id = j.id AND (s.collection LIKE ? ESCAPE '!' OR s.logical_key LIKE ? ESCAPE '!'))";
+        $placementParams = [$like, $like];
+        if (is_array($visible) && $visible !== []) {
+            $marks = implode(',', array_fill(0, count($visible), '?'));
+            $placement = "EXISTS (SELECT 1 FROM placements s WHERE s.job_id = j.id AND s.collection IN ($marks) AND (s.collection LIKE ? ESCAPE '!' OR s.logical_key LIKE ? ESCAPE '!'))";
+            $placementParams = array_merge($visible, [$like, $like]);
+        }
+        $where[] = "(j.id LIKE ? ESCAPE '!' OR j.title LIKE ? ESCAPE '!' OR j.original_name LIKE ? ESCAPE '!' OR $placement)";
+        array_push($params, $like, $like, $like, ...$placementParams);
     }
     $collection = trim((string) ($options['collection'] ?? ''));
-    $visible = visible_collection_slugs();
     $empty = [
         'jobs' => [],
         'total' => 0,

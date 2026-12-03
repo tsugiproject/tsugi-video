@@ -38,10 +38,11 @@ collections/{collection}/{relative path} and encoded from there.
   --enqueue      Store new videos in collections and queue them
   --dry-run      Report only. This is already the default
   --limit N      Queue at most N new videos (0 means no limit)
-  --collection NAME
-                 Only place keys in this collection. Entries that name another
-                 collection are skipped. The dashboard passes this. A hand-run
-                 scan does not, and may place keys where the yaml says.
+  --collection=NAME
+                 Only place keys in this collection. --collection NAME is the
+                 same. Entries that name another collection are skipped. The
+                 dashboard passes this. A hand-run scan does not, and may place
+                 keys where the yaml says.
 
 TXT;
 }
@@ -79,6 +80,18 @@ function parse_inbox_args(array $argv): array
         }
         if ($arg === '--enqueue') {
             $sawApply = true;
+            continue;
+        }
+        if ($arg === '--collection') {
+            $value = $args[$index + 1] ?? null;
+            if (!is_string($value) || $value === '' || str_starts_with($value, '-')) {
+                throw new InvalidArgumentException('--collection needs a value');
+            }
+            $index++;
+            if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $value)) {
+                throw new InvalidArgumentException('--collection must be a collection name');
+            }
+            $onlyCollection = $value;
             continue;
         }
         if ($arg === '--limit' || $arg === '--inbox') {
