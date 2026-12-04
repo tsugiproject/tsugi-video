@@ -11,7 +11,7 @@ dashboard_begin('library');
 <p class="muted note">Videos in the collection selected above. Previous and Next stay on that collection.</p>
 <div class="form-row library-tools">
     <label>Search
-        <input id="library-search" type="search" placeholder="Title, file, key, or SHA-256">
+        <input id="library-search" type="search" placeholder="Title, file, key, tag, or SHA-256">
     </label>
     <label>Sort
         <select id="library-sort">

@@ -92,7 +92,7 @@ function tus_partial_hours(): int
 /** @return list<string> */
 function tus_extensions(): array
 {
-    return array_merge(video_extensions(), ['yaml', 'yml', 'txt']);
+    return array_merge(video_extensions(), ['yaml', 'yml', 'txt', 'vtt', 'srt']);
 }
 
 function tus_secret(): string
@@ -189,7 +189,7 @@ function tus_relative(string $relative): string
     }
     $extension = strtolower(pathinfo($relative, PATHINFO_EXTENSION));
     if (!in_array($extension, tus_extensions(), true)) {
-        throw new InvalidArgumentException('Upload a video, media.yaml, or a text sidecar');
+        throw new InvalidArgumentException('Upload a video, media.yaml, a text sidecar, or a caption file');
     }
     return $relative;
 }

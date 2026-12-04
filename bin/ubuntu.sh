@@ -267,6 +267,27 @@ if [[ "$doctor_status" -ne 0 ]]; then
     problems=$((problems + 1))
 fi
 
+# Cron encodes. A worker started by Apache is killed when Apache restarts.
+# This run does not edit the crontab. It only says when the line is missing.
+if id www-data >/dev/null 2>&1; then
+    cron_text="$(crontab -u www-data -l 2>/dev/null || true)"
+    if grep -Eq '^[[:space:]]*[^#[:space:]].*bin/worker\.php' <<<"$cron_text"; then
+        check "worker cron"
+    else
+        problem "worker cron" "www-data's crontab does not run bin/worker.php"
+        cat <<EOF
+
+The worker has to be cron. A process Apache started is killed when Apache
+restarts, and the encode dies with it.
+
+Add this line with: sudo crontab -u www-data -e
+
+* * * * * cd ${repo} && /usr/bin/php bin/worker.php >> ${repo}/var/cron.log 2>&1
+
+EOF
+    fi
+fi
+
 if [[ "$problems" -eq 0 ]]; then
     echo "ubuntu - check"
     exit 0

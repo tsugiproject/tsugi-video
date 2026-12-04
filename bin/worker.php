@@ -4,6 +4,8 @@ declare(strict_types=1);
 // Process one queued video. After it completes, start a new worker for the next
 // item. That process exits if the lock is held or the queue is empty, and it
 // opens that job's own log. A failed job does not start another worker.
+// Cron runs this every minute. A job left in processing while this process holds
+// the lock has no live worker, so it is queued again and run.
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
@@ -142,9 +144,19 @@ if (!job_write_lock(10)) {
     exit(0);
 }
 $db = db();
+$restarted = [];
 try {
     $db->beginTransaction();
     try {
+        // This process holds the worker lock, so a processing row has no live worker.
+        $stale = $db->query("SELECT id FROM jobs WHERE status='processing' ORDER BY created_at, id FOR UPDATE")->fetchAll();
+        if ($stale) {
+            $reset = $db->prepare("UPDATE jobs SET status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
+            foreach ($stale as $row) {
+                $reset->execute([$row['id']]);
+                $restarted[] = (string) $row['id'];
+            }
+        }
         $job = $db->query("SELECT * FROM jobs WHERE status='queued' ORDER BY created_at, id LIMIT 1 FOR UPDATE")->fetch();
         if (!$job) {
             $db->commit();
@@ -180,6 +192,9 @@ try {
     // This run's log. The next process sets its own path after it claims a job.
     $log = job_log_path($id);
     logmsg('--- run started: ' . $job['original_name'] . ' ---');
+    if (in_array($id, $restarted, true)) {
+        logmsg('Previous worker died. Starting this job again.');
+    }
     if (!is_file($job['source_path'])) {
         throw new RuntimeException('Source file is missing. Published files were left in place');
     }
@@ -311,49 +326,81 @@ try {
     }
 
     if ((int) $job['captions'] === 1 && (bool) cfg()['captions']['enabled']) {
-        update_job($id, 'processing', 'audio', 77);
-        logmsg('Extracting Whisper input');
-        $wav = $work . '/audio.wav';
-        command_run([
-            pathof('ffmpeg'),
-            '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
-            '-i', $job['source_path'],
-            '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le',
-            $wav,
-        ]);
-
-        update_job($id, 'processing', 'whisper', 83);
-        logmsg('Generating captions');
-        $captions = cfg()['captions'];
-        $args = [
-            pathof('whisper'),
-            '-m', pathof('whisper_model'),
-            '-f', $wav,
-            '-l', (string) $captions['language'],
-            '-t', (string) $captions['threads'],
-            '-ovtt',
-            '-of', $work . '/captions',
-        ];
-        // -p is processors in whisper-cli. The vocabulary flag is the long form --prompt.
-        $prompt = trim((string) ($job['caption_prompt'] ?? ''));
-        if ($prompt !== '') {
-            if (whisper_supports_prompt()) {
-                $args[] = '--prompt';
-                $args[] = $prompt;
-                logmsg('Whisper vocabulary prompt (' . strlen($prompt) . ' bytes)');
-            } else {
-                logmsg('NOTE: whisper-cli has no --prompt; vocabulary will not be used');
+        $prepared = null;
+        $slug = collection_slug_of_path($job['source_path']);
+        if ($slug !== null) {
+            $collectionRoot = realpath(collections_root() . '/' . $slug);
+            if ($collectionRoot !== false) {
+                $prepared = find_prepared_caption($job['source_path'], $collectionRoot);
             }
         }
-        command_run($args);
-        @unlink($wav);
-        if (!is_file($work . '/captions.vtt')) {
-            throw new RuntimeException('Whisper did not produce captions.vtt');
-        }
-        $rules = (string) ($job['caption_replacements'] ?? '');
-        if (trim($rules) !== '') {
-            $applied = apply_caption_replacements($work . '/captions.vtt', $rules);
-            logmsg('Caption replacements applied: ' . $applied);
+        if ($prepared !== null) {
+            update_job($id, 'processing', 'whisper', 83);
+            $shown = $prepared;
+            if ($slug !== null) {
+                $collectionRoot = realpath(collections_root() . '/' . $slug);
+                if ($collectionRoot !== false && str_starts_with($prepared, $collectionRoot . '/')) {
+                    $shown = substr($prepared, strlen($collectionRoot) + 1);
+                }
+            }
+            logmsg('Using prepared captions ' . $shown);
+            $raw = file_get_contents($prepared);
+            if (!is_string($raw)) {
+                throw new RuntimeException('Could not read prepared captions');
+            }
+            try {
+                $text = caption_vtt_text($raw);
+            } catch (InvalidArgumentException $error) {
+                throw new RuntimeException('Prepared captions: ' . $error->getMessage());
+            }
+            if (file_put_contents($work . '/captions.vtt', $text) === false) {
+                throw new RuntimeException('Could not write captions.vtt');
+            }
+        } else {
+            update_job($id, 'processing', 'audio', 77);
+            logmsg('Extracting Whisper input');
+            $wav = $work . '/audio.wav';
+            command_run([
+                pathof('ffmpeg'),
+                '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+                '-i', $job['source_path'],
+                '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le',
+                $wav,
+            ]);
+
+            update_job($id, 'processing', 'whisper', 83);
+            logmsg('Generating captions');
+            $captions = cfg()['captions'];
+            $args = [
+                pathof('whisper'),
+                '-m', pathof('whisper_model'),
+                '-f', $wav,
+                '-l', (string) $captions['language'],
+                '-t', (string) $captions['threads'],
+                '-ovtt',
+                '-of', $work . '/captions',
+            ];
+            // -p is processors in whisper-cli. The vocabulary flag is the long form --prompt.
+            $prompt = trim((string) ($job['caption_prompt'] ?? ''));
+            if ($prompt !== '') {
+                if (whisper_supports_prompt()) {
+                    $args[] = '--prompt';
+                    $args[] = $prompt;
+                    logmsg('Whisper vocabulary prompt (' . strlen($prompt) . ' bytes)');
+                } else {
+                    logmsg('NOTE: whisper-cli has no --prompt; vocabulary will not be used');
+                }
+            }
+            command_run($args);
+            @unlink($wav);
+            if (!is_file($work . '/captions.vtt')) {
+                throw new RuntimeException('Whisper did not produce captions.vtt');
+            }
+            $rules = (string) ($job['caption_replacements'] ?? '');
+            if (trim($rules) !== '') {
+                $applied = apply_caption_replacements($work . '/captions.vtt', $rules);
+                logmsg('Caption replacements applied: ' . $applied);
+            }
         }
     }
 

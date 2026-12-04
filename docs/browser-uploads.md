@@ -12,7 +12,9 @@ The browser talks to Apache. Apache proxies to tusd on `127.0.0.1`. The browser 
 
 ## What can be stored
 
-Video files (`mp4`, `m4v`, `mov`, `webm`, `mkv`, `avi`, `mpg`, `mpeg`), `media.yaml`, and `.txt` sidecars such as a whisper vocabulary or replacements file. Anything else in the folder is skipped. A path that climbs out of the collection is rejected.
+Video files (`mp4`, `m4v`, `mov`, `webm`, `mkv`, `avi`, `mpg`, `mpeg`), `media.yaml`, `.txt` sidecars such as a whisper vocabulary or replacements file, and caption files (`.vtt`, `.srt`). Anything else in the folder is skipped. A path that climbs out of the collection is rejected.
+
+Process media.yaml looks for a WebVTT that mirrors the video: `lesson-01/clip.m4v` uses `captions/lesson-01/clip.vtt`, next to the `media.yaml` for that course. When that file is present it is published as the captions and Whisper is not run. A video with no matching file is transcribed. A course that already keeps those files in `whisper/vtt` is read the same way. Vocabulary and replacement files stay in the `whisper/` folder. `.srt` and the `.txt` transcripts are stored with the folder. The player uses the WebVTT. The fields `media.yaml` uses are in `docs/media-yaml.md`. `samples/course` is a small folder you can drop here.
 
 ## macOS and MAMP
 

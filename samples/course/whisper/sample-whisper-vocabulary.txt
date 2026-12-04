@@ -1,0 +1,3 @@
+# One term per line. Used only when a video has no prepared caption.
+Tsugi
+WebVTT

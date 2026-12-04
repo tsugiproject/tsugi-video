@@ -32,7 +32,7 @@ $play = public_base_url();
 
     <section>
         <p>Every <code>/api/</code> call needs the admin user and password, or a Bearer token from <code>config.php</code>. These examples use the token. curl and Python do not send an Origin header, which is what the write check expects. A browser on another site cannot call the write endpoints with the admin password. When <code>manage_url</code> is a different host, open these examples on that host. The public host serves watch pages, embed pages, and collection playlists only.</p>
-        <p>The API queues work. An upload, a retry, and <code>POST /api/worker/poke</code> each start one worker. Cron remains the backstop. The same file uploaded again is the same job. A new file uploaded with an existing collection and logical key becomes the video at that key.</p>
+        <p>The API queues work. Cron starts the worker. A request handled by Apache does not start one, because an Apache restart would kill it. The same file uploaded again is the same job. A new file uploaded with an existing collection and logical key becomes the video at that key.</p>
         <nav>
             <a href="#setup">Setup</a>
             <a href="#list">List</a>
@@ -83,7 +83,7 @@ $play = public_base_url();
 
     <section id="list">
         <h2>List jobs</h2>
-        <p><code>GET /api/jobs</code> returns the newest 200 jobs. <code>limit</code> and <code>offset</code> page through them. <code>q</code> searches the title, filename, collection, logical key, and any part of the SHA-256. <code>collection</code> keeps videos in that collection. <code>sort</code> is <code>created</code>, <code>title</code>, <code>collection</code>, <code>status</code>, or <code>views</code>, and <code>dir</code> is <code>asc</code> or <code>desc</code>. <code>views</code> counts plays. The player records one with <code>POST /watch/{id}/view</code>, the only POST the public host accepts. <code>display_title</code> is the title, or the filename when the title is blank. <code>counts</code> is the whole queue, not just this page.</p>
+        <p><code>GET /api/jobs</code> returns the newest 200 jobs. <code>limit</code> and <code>offset</code> page through them. <code>q</code> searches the title, filename, collection, logical key, tags, and any part of the SHA-256. <code>collection</code> keeps videos in that collection. <code>sort</code> is <code>created</code>, <code>title</code>, <code>collection</code>, <code>status</code>, or <code>views</code>, and <code>dir</code> is <code>asc</code> or <code>desc</code>. <code>views</code> counts plays. The player records one with <code>POST /watch/{id}/view</code>, the only POST the public host accepts. <code>display_title</code> is the title, or the filename when the title is blank. <code>counts</code> is the whole queue, not just this page.</p>
         <?php example(
             <<<'SH'
             curl -sS -H "Authorization: Bearer $TOKEN" \
@@ -304,7 +304,7 @@ $play = public_base_url();
 
     <section id="poke">
         <h2>Poke the worker</h2>
-        <p><code>POST /api/worker/poke</code> starts one worker and returns immediately. If a worker is already running, the new process sees the lock and exits. If the queue is empty, it exits after reporting that. Send a JSON content type. <code>queued</code> is how many jobs were waiting at the moment of the poke.</p>
+        <p><code>POST /api/worker/poke</code> asks a worker to start and returns immediately. From Apache it does not start a process. Cron does. A poke from the command line starts one worker. If a worker is already running, the new process sees the lock and exits. If the queue is empty, it exits after reporting that. Send a JSON content type. <code>queued</code> is how many jobs were waiting at the moment of the poke.</p>
         <?php example(
             <<<'SH'
             curl -sS -X POST -H "Authorization: Bearer $TOKEN" \

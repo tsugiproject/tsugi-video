@@ -32,6 +32,14 @@ function expect_same(string $label, string $actual, string $expected): void
 
 expect_same('nested path', tus_relative('Chapter-01/clip.mp4'), 'Chapter-01/clip.mp4');
 expect_same('media.yaml', tus_relative('media.yaml'), 'media.yaml');
+expect_same('caption upload', tus_relative('captions/lesson/clip.vtt'), 'captions/lesson/clip.vtt');
+expect_same('caption mirror', (string) prepared_caption_name('lesson-01/clip.m4v'), 'captions/lesson-01/clip.vtt');
+if (prepared_caption_name('../clip.m4v') !== null) {
+    echo "FAIL caption mirror rejects traversal\n";
+    $failed++;
+} else {
+    echo "OK   caption mirror rejects traversal\n";
+}
 expect_throw('absolute path', static fn () => tus_relative('/etc/passwd.mp4'));
 expect_throw('traversal', static fn () => tus_relative('foo/../../clip.mp4'));
 expect_throw('hidden segment', static fn () => tus_relative('.hidden/clip.mp4'));
@@ -98,6 +106,40 @@ if (symlink($outside, $collection . '/linked')) {
     echo "WARN symlink not available\n";
 }
 
+$captionRoot = sys_get_temp_dir() . '/caption-mirror-' . bin2hex(random_bytes(4));
+mkdir($captionRoot . '/lesson', 0777, true);
+mkdir($captionRoot . '/captions/lesson', 0777, true);
+mkdir($captionRoot . '/nested/week', 0777, true);
+mkdir($captionRoot . '/nested/captions/week', 0777, true);
+mkdir($captionRoot . '/captions/nested/week', 0777, true);
+mkdir($captionRoot . '/legacy', 0777, true);
+mkdir($captionRoot . '/whisper/vtt/legacy', 0777, true);
+file_put_contents($captionRoot . '/lesson/clip.m4v', 'video');
+file_put_contents($captionRoot . '/captions/lesson/clip.vtt', "WEBVTT\n");
+file_put_contents($captionRoot . '/nested/week/clip.m4v', 'video');
+file_put_contents($captionRoot . '/nested/captions/week/clip.vtt', "WEBVTT\nnested\n");
+file_put_contents($captionRoot . '/captions/nested/week/clip.vtt', "WEBVTT\nhigher\n");
+file_put_contents($captionRoot . '/legacy/clip.m4v', 'video');
+file_put_contents($captionRoot . '/whisper/vtt/legacy/clip.vtt', "WEBVTT\n");
+$found = find_prepared_caption($captionRoot . '/lesson/clip.m4v', $captionRoot);
+expect_same('course caption', (string) $found, (string) realpath($captionRoot . '/captions/lesson/clip.vtt'));
+$nested = find_prepared_caption($captionRoot . '/nested/week/clip.m4v', $captionRoot);
+expect_same('nearest caption', (string) $nested, (string) realpath($captionRoot . '/nested/captions/week/clip.vtt'));
+$legacy = find_prepared_caption($captionRoot . '/legacy/clip.m4v', $captionRoot);
+expect_same('whisper vtt caption', (string) $legacy, (string) realpath($captionRoot . '/whisper/vtt/legacy/clip.vtt'));
+if (find_prepared_caption($captionRoot . '/lesson/clip.m4v', $captionRoot . '/nested') !== null) {
+    echo "FAIL caption outside its folder\n";
+    $failed++;
+} else {
+    echo "OK   caption outside its folder\n";
+}
+if (find_prepared_caption($captionRoot . '/lesson/missing.m4v', $captionRoot) !== null) {
+    echo "FAIL missing video has no caption\n";
+    $failed++;
+} else {
+    echo "OK   missing video has no caption\n";
+}
+
 $remove = static function (string $path) use (&$remove): void {
     if (is_link($path)) {
         unlink($path);
@@ -122,5 +164,6 @@ $remove = static function (string $path) use (&$remove): void {
     }
 };
 $remove($root);
+$remove($captionRoot);
 
 exit($failed === 0 ? 0 : 1);

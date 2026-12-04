@@ -1,0 +1,18 @@
+# Drop this folder on Upload, then Process media.yaml.
+# collection is omitted so the selected collection is used.
+course_hint: Sample course, Tsugi Video
+whisper_vocabulary: sample-whisper-vocabulary.txt
+whisper_replacements: sample-whisper-replacements.txt
+entries:
+  lesson-01/hello.mp4:
+    logical_key: lesson_01_hello
+    title: Hello
+    tags: sample, captions
+    description: |
+      A two-second clip with a prepared caption. Whisper is not run.
+  lesson-01/plain.mp4:
+    logical_key: lesson_01_plain
+    title: Plain
+    tags: sample
+    description: |
+      A two-second clip with no prepared caption. Process transcribes it.

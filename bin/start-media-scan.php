@@ -27,7 +27,9 @@ that is not already queued, processing, or completed.
 PATH holds media.yaml, the videos that file names (paths are relative to the
 media.yaml folder, including subfolders), a whisper vocabulary file, and a
 whisper replacements file. A media.yaml one folder down is a separate course.
-The dashboard passes the selected collection folder.
+A matching WebVTT at captions/{same folders}/{same name}.vtt is the captions
+for that video. whisper/vtt is also read. Whisper is not run for it. The
+dashboard passes the selected collection folder.
 
 A run only reports what it would queue. Pass --enqueue to queue videos.
 A file already under {storage}/collections is encoded from that path. A file
@@ -506,6 +508,23 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
             $totals['skipped']++;
             continue;
         }
+        $caption = find_prepared_caption($path, $courseDir);
+        $captionName = prepared_caption_name($relative);
+        if ($caption !== null && $captionName !== null) {
+            $courseReal = realpath($courseDir);
+            $shown = $captionName;
+            if ($courseReal !== false && str_starts_with($caption, $courseReal . '/')) {
+                $shown = substr($caption, strlen($courseReal) + 1);
+            }
+            out('      captions ' . $shown);
+            // A folder upload already stored this file beside the video. A scan of
+            // a folder outside collections has to copy it in, or the worker cannot see it.
+            if (!$dry && $collection !== '' && !path_in_collections($caption)) {
+                place_collection_file($caption, $collection . '/' . $captionName);
+            }
+        } else {
+            out('      captions generate');
+        }
         // A key from media.yaml wins. A blank key was already filled from the file path.
         $assign = $place && $key !== '';
 
@@ -660,8 +679,11 @@ try {
 }
 
 if (!$dry && $queuedNow > 0) {
-    start_worker();
-    out('Started one worker. Cron keeps going until the queue is empty.');
+    if (start_worker()) {
+        out('Started one worker. Cron keeps going until the queue is empty.');
+    } else {
+        out('Queued. Cron starts the worker. A worker started here would be killed with Apache.');
+    }
 }
 
 // $inboxLock stays in scope so the flock is held until this process exits.

@@ -1317,9 +1317,24 @@ function polite_program(string $name): ?string
     return $found[$name] = null;
 }
 
-// Start one worker and return. If a worker holds the lock, the new process exits immediately.
-function start_worker(): void
+// A process started from Apache stays in apache2.service. Stopping Apache for an
+// upgrade kills that process and its ffmpeg child. Cron is outside that group.
+function worker_in_apache_cgroup(): bool
 {
+    if (!is_readable('/proc/self/cgroup')) {
+        return false;
+    }
+    $text = file_get_contents('/proc/self/cgroup');
+    return is_string($text) && str_contains($text, 'apache2.service');
+}
+
+// Start one worker and return. False when this process is inside Apache, so cron
+// starts the encoder instead. If a worker holds the lock, the new process exits.
+function start_worker(): bool
+{
+    if (worker_in_apache_cgroup()) {
+        return false;
+    }
     $php = php_cli_binary();
     $worker = dirname(__DIR__) . '/bin/worker.php';
     $path = getenv('PATH') ?: '/usr/bin:/bin';
@@ -1332,6 +1347,7 @@ function start_worker(): void
         . ' nohup ' . escapeshellarg($php) . ' ' . escapeshellarg($worker)
         . ' > /dev/null 2>&1 &';
     exec($command);
+    return true;
 }
 
 function php_cli_binary(): string
@@ -1567,8 +1583,8 @@ function list_jobs(array $options): array
             $placement = "EXISTS (SELECT 1 FROM placements s WHERE s.job_id = j.id AND s.collection IN ($marks) AND (s.collection LIKE ? ESCAPE '!' OR s.logical_key LIKE ? ESCAPE '!'))";
             $placementParams = array_merge($visible, [$like, $like]);
         }
-        $where[] = "(j.id LIKE ? ESCAPE '!' OR j.title LIKE ? ESCAPE '!' OR j.original_name LIKE ? ESCAPE '!' OR $placement)";
-        array_push($params, $like, $like, $like, ...$placementParams);
+        $where[] = "(j.id LIKE ? ESCAPE '!' OR j.title LIKE ? ESCAPE '!' OR j.original_name LIKE ? ESCAPE '!' OR j.tags LIKE ? ESCAPE '!' OR $placement)";
+        array_push($params, $like, $like, $like, $like, ...$placementParams);
     }
     $collection = trim((string) ($options['collection'] ?? ''));
     $empty = [
@@ -2043,6 +2059,75 @@ function caption_track_info(string $language): array
         'label' => caption_language_label($language),
         'file' => caption_track_file($language),
     ];
+}
+
+// lesson/clip.m4v lines up with captions/lesson/clip.vtt beside media.yaml.
+// whisper/vtt is the same mirror from course folders that already use that name.
+function prepared_caption_stem(string $videoRelative): ?string
+{
+    $relative = str_replace('\\', '/', trim($videoRelative));
+    if (str_starts_with($relative, './')) {
+        $relative = substr($relative, 2);
+    }
+    $relative = ltrim($relative, '/');
+    if ($relative === '' || str_contains($relative, "\0")) {
+        return null;
+    }
+    foreach (explode('/', $relative) as $part) {
+        if ($part === '' || $part === '.' || $part === '..') {
+            return null;
+        }
+    }
+    $stem = preg_replace('/\.[^\/]+$/', '', $relative);
+    if (!is_string($stem) || $stem === '') {
+        return null;
+    }
+    return $stem;
+}
+
+function prepared_caption_name(string $videoRelative): ?string
+{
+    $stem = prepared_caption_stem($videoRelative);
+    if ($stem === null) {
+        return null;
+    }
+    return 'captions/' . $stem . '.vtt';
+}
+
+// The nearest media.yaml folder wins. A caption has to stay inside that folder.
+function find_prepared_caption(string $videoPath, string $root): ?string
+{
+    $video = realpath($videoPath);
+    $base = realpath($root);
+    if ($video === false || $base === false || !is_file($video) || !is_dir($base)) {
+        return null;
+    }
+    if ($video !== $base && !str_starts_with($video, $base . DIRECTORY_SEPARATOR)) {
+        return null;
+    }
+    $dir = dirname($video);
+    while ($dir === $base || str_starts_with($dir, $base . DIRECTORY_SEPARATOR)) {
+        $fromHere = substr($video, strlen($dir) + 1);
+        $stem = prepared_caption_stem($fromHere);
+        if ($stem !== null) {
+            foreach (['captions', 'whisper/vtt'] as $folder) {
+                $hit = realpath($dir . '/' . $folder . '/' . $stem . '.vtt');
+                $prefix = $dir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $folder) . DIRECTORY_SEPARATOR;
+                if ($hit !== false && is_file($hit) && is_readable($hit) && str_starts_with($hit, $prefix) && str_starts_with($hit, $base . DIRECTORY_SEPARATOR)) {
+                    return $hit;
+                }
+            }
+        }
+        if ($dir === $base) {
+            break;
+        }
+        $parent = dirname($dir);
+        if ($parent === $dir) {
+            break;
+        }
+        $dir = $parent;
+    }
+    return null;
 }
 
 function caption_vtt_text(string $contents): string

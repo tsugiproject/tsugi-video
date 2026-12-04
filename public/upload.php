@@ -14,7 +14,7 @@ $census = $catalog ? collection_catalog_census($collection) : null;
 <form id="upload" enctype="multipart/form-data">
     <?php if (tus_enabled()): ?>
         <div id="bulk-mode" hidden>
-            <p class="muted note">Drop one folder, or pick files. The folder you drop is this collection, so its name is not stored and the folders inside it are kept. Nothing already here is deleted. A finished upload replaces the file at that same path. Video files, <code>media.yaml</code>, and text sidecars are stored. Other files are skipped. Process media.yaml encodes a video that does not already have a job.</p>
+            <p class="muted note">Drop one folder, or pick files. The folder you drop is this collection, so its name is not stored and the folders inside it are kept. Nothing already here is deleted. A finished upload replaces the file at that same path. Video files, <code>media.yaml</code>, text sidecars, and <code>.vtt</code> or <code>.srt</code> captions are stored. Other files are skipped. Process media.yaml encodes a video that does not already have a job. A matching file in <code>captions</code> is published as the captions.</p>
             <div id="uppy"></div>
             <div id="bulk-clear" class="form-row" hidden>
                 <button type="button" id="clear-completed" class="texty">Clear completed</button>

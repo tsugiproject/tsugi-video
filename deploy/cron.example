@@ -1,2 +1,5 @@
-# Every minute. An idle run, or one that finds the worker lock held, prints nothing.
+# Every minute. This process encodes. Do not start the worker from Apache:
+# an Apache restart kills every process in that service, including ffmpeg.
+# An idle run, or one that finds the worker lock held, prints nothing.
+# A job left in processing has no live worker. This run queues it and starts it again.
 * * * * * cd /var/www/video-server && /usr/bin/php bin/worker.php >> /var/www/video-server/var/cron.log 2>&1
