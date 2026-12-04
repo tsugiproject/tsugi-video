@@ -8,8 +8,9 @@ Put `media.yaml` next to the videos it names. A `media.yaml` one folder down is 
 
 ```
 media.yaml
-lesson-01/hello.mp4
-captions/lesson-01/hello.vtt
+lesson-01/about.mp4
+lesson-01/features.mp4
+captions/lesson-01/about.vtt
 whisper/sample-whisper-vocabulary.txt
 whisper/sample-whisper-replacements.txt
 ```

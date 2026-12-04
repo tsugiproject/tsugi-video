@@ -4,15 +4,15 @@ course_hint: Sample course, Tsugi Video
 whisper_vocabulary: sample-whisper-vocabulary.txt
 whisper_replacements: sample-whisper-replacements.txt
 entries:
-  lesson-01/hello.mp4:
-    logical_key: lesson_01_hello
-    title: Hello
+  lesson-01/about.mp4:
+    logical_key: lesson_01_about
+    title: About
     tags: sample, captions
     description: |
-      A two-second clip with a prepared caption. Whisper is not run.
-  lesson-01/plain.mp4:
-    logical_key: lesson_01_plain
-    title: Plain
+      A short clip with a prepared caption. Whisper is not run.
+  lesson-01/features.mp4:
+    logical_key: lesson_01_features
+    title: Features
     tags: sample
     description: |
-      A two-second clip with no prepared caption. Process transcribes it.
+      A short clip with no prepared caption. Process transcribes it.
