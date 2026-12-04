@@ -5,7 +5,7 @@ Start by reading README.md and config.example.php. The application deliberately 
 ## Current boundaries
 
 - Public Apache document root is `public/`; static HLS is exposed via Apache Alias `/media/` pointing at configured `storage/media`.
-- Private `config.php`, source originals, and processing work are never under the public root. The queue is MySQL.
+- Private `config.php` and processing work are never under the public root. The queue is MySQL.
 - API, dashboard, player and worker reuse `src/bootstrap.php`.
 - Worker is scheduled via cron or launchd; one job per invocation. A PHP file lock prevents overlap. A MySQL `SELECT ... FOR UPDATE` claims an eligible job.
 

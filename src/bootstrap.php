@@ -3058,7 +3058,7 @@ function delete_job(array $job): void
     if ($storage === false) {
         throw new RuntimeException('Storage directory is missing');
     }
-    foreach (['originals', 'work', 'media'] as $kind) {
+    foreach (['work', 'media'] as $kind) {
         remove_job_dir($storage, $kind, $id);
         $previous = dirname(content_dir($kind, $id)) . '/' . $id . '.previous';
         if (is_dir($previous) || is_link($previous)) {

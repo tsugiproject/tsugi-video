@@ -34,7 +34,7 @@ Watch, embed, a collection playlist, HLS, and caption files need no login.
 5. `bash bin/install-hlsjs.sh` to install a local copy of hls.js (the player will not contact an external CDN).
 6. Local development: `php -S localhost:8080 -t public public/router.php` and set `base_url` to `http://localhost:8080`. Visit that address and sign in. With Google configured, that is Google. With an empty client id, the page asks for an email and `dev_password`. A superuser email can approve a collection. Anyone else applies and waits.
 7. Upload a short MP4 and run `php bin/worker.php` in another shell. Visit the completed watch/embed URL.
-8. For production, configure the Apache example, DNS/HTTPS, access permissions, and cron. Serve ONLY `public/` plus the separate `/media/` Alias. Never publish `config.php`, originals, or work directories. When serving and admin are on two hosts, the Cloudflare proxy, cache rule, and request-header rule are in `deploy/cloudflare.md`.
+8. For production, configure the Apache example, DNS/HTTPS, access permissions, and cron. Serve ONLY `public/` plus the separate `/media/` Alias. Never publish `config.php` or work directories. When serving and admin are on two hosts, the Cloudflare proxy, cache rule, and request-header rule are in `deploy/cloudflare.md`.
 
 ### Ubuntu
 

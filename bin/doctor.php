@@ -19,7 +19,7 @@ echo 'mysql: ' . $mysql['dsn'] . "\n";
 $storage = rtrim(pathof('storage'), '/');
 echo 'storage: ' . $storage . "\n";
 echo 'lock_file: ' . pathof('lock_file') . "\n";
-foreach (['collections', 'originals', 'work', 'media'] as $dir) {
+foreach (['collections', 'work', 'media'] as $dir) {
     echo $dir . ': ' . ($storage === '' ? '' : $storage . '/' . $dir) . "\n";
 }
 
@@ -68,7 +68,7 @@ if (tus_enabled()) {
     }
     try {
         echo 'tus staging: ' . tus_staging_dir() . "\n";
-        echo 'tus path: ' . tus_public_base_path() . "\n";
+        echo 'tus url path: ' . tus_public_base_path() . "\n";
     } catch (Throwable $error) {
         echo 'WARN tus: ' . $error->getMessage() . "\n";
         $errors++;

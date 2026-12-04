@@ -1,6 +1,6 @@
 <?php
 // Serve one published HLS file. The filename allowlist is the access control:
-// originals and in-progress work directories are never reachable here.
+// In-progress work directories are never reachable here.
 
 require_once dirname(__DIR__) . '/src/bootstrap.php';
 
