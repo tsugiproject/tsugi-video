@@ -63,5 +63,9 @@ td.job-failed{color:#b42318}
 #enqueue-dialog .note{width:100%;margin:0}
 #enqueue-dialog .form-row{margin-top:14px}
 #enqueue-error:not([hidden]){display:block;margin:8px 0 0}
+@keyframes spin{to{transform:rotate(360deg)}}
+button.busy{display:inline-flex;align-items:center;gap:.45em}
+button.busy::before{content:"";width:.85em;height:.85em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+#enqueue-dialog button:disabled{opacity:.7;cursor:not-allowed}
 .key-replace{color:#9a6700;margin:8px 0 0}
 .key-replace[hidden]{display:none}

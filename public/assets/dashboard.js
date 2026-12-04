@@ -512,6 +512,10 @@ document.querySelector('main').addEventListener('click', async (event) => {
 const enqueueDialog=document.getElementById('enqueue-dialog');
 const enqueueForm=document.getElementById('enqueue-form');
 let enqueuePath='';
+let enqueueBusy=false;
+if(enqueueDialog) enqueueDialog.addEventListener('cancel', event=>{
+ if(enqueueBusy) event.preventDefault();
+});
 let uploadDerivedKey='';
 let keyWatchTimer=null;
 let keyWatchToken=0;
@@ -578,13 +582,21 @@ const enqueueCancel=document.getElementById('enqueue-cancel');
 if(enqueueCancel&&enqueueDialog) enqueueCancel.addEventListener('click', ()=>enqueueDialog.close());
 if(enqueueForm) enqueueForm.addEventListener('submit', async (event)=>{
  event.preventDefault();
+ if(enqueueBusy) return;
  const collection=selectedCollection();
  const key=document.getElementById('enqueue-key');
  const captions=document.getElementById('enqueue-captions');
  const error=document.getElementById('enqueue-error');
  const submit=enqueueForm.querySelector('button[type=submit]');
  if(!collection||!enqueuePath) return;
- if(submit) submit.disabled=true;
+ enqueueBusy=true;
+ const controls=[...enqueueForm.querySelectorAll('input, button')];
+ controls.forEach(el=>{el.disabled=true;});
+ if(submit){
+  submit.classList.add('busy');
+  submit.textContent='Enqueueing…';
+  submit.setAttribute('aria-busy','true');
+ }
  try{
   const r=await fetch(api('/api/jobs'),{
    method:'POST',
@@ -611,7 +623,13 @@ if(enqueueForm) enqueueForm.addEventListener('submit', async (event)=>{
  }catch(err){
   if(error){error.hidden=false;error.textContent=err.message;}
  }finally{
-  if(submit) submit.disabled=false;
+  enqueueBusy=false;
+  controls.forEach(el=>{el.disabled=false;});
+  if(submit){
+   submit.classList.remove('busy');
+   submit.textContent='Enqueue';
+   submit.removeAttribute('aria-busy');
+  }
  }
 });
 document.addEventListener('collection-changed', () => { if(document.getElementById('files')) refreshIncoming(); });
