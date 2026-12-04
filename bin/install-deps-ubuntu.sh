@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-set -euo pipefail
-sudo apt-get update
-sudo apt-get install -y php-cli php-sqlite3 php-mbstring php-xml ffmpeg git cmake build-essential libomp-dev curl apache2 acl
-cat <<'EOF'
-System packages installed.
-Build whisper.cpp separately (see README), then set paths.whisper and paths.whisper_model in config.php.
-EOF
+# The package list alone left whisper, tusd, and the browser assets for later.
+# bin/ubuntu.sh installs those and only prints a check when one is already there.
+exec "$(cd "$(dirname "$0")" && pwd)/ubuntu.sh" "$@"

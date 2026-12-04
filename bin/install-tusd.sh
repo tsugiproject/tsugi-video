@@ -24,7 +24,11 @@ url="https://github.com/tus/tusd/releases/download/v${version}/${asset}"
 curl --fail --location --show-error --retry 2 "$url" -o "$tmp/$asset"
 curl --fail --location --show-error --retry 2 "${url}.sha256" -o "$tmp/${asset}.sha256"
 hash="$(awk '{print $1}' "$tmp/${asset}.sha256")"
-echo "${hash}  $tmp/$asset" | shasum -a 256 -c -
+if command -v sha256sum >/dev/null 2>&1; then
+  echo "${hash}  $tmp/$asset" | sha256sum -c -
+else
+  echo "${hash}  $tmp/$asset" | shasum -a 256 -c -
+fi
 if [[ "$asset" == *.zip ]]; then
   unzip -q "$tmp/$asset" -d "$tmp/out"
 else

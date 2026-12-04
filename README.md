@@ -36,22 +36,13 @@ Watch, embed, a collection playlist, HLS, and caption files need no login.
 7. Upload a short MP4 and run `php bin/worker.php` in another shell. Visit the completed watch/embed URL.
 8. For production, configure the Apache example, DNS/HTTPS, access permissions, and cron. Serve ONLY `public/` plus the separate `/media/` Alias. Never publish `config.php`, originals, or work directories. When serving and admin are on two hosts, the Cloudflare proxy, cache rule, and request-header rule are in `deploy/cloudflare.md`.
 
-### Ubuntu dependency setup
+### Ubuntu
 
-`bash bin/install-deps-ubuntu.sh` (requires sudo). Build whisper.cpp, for example:
+`sudo bash bin/ubuntu.sh` installs the packages, Apache modules, tusd, Uppy, hls.js, and whisper.cpp. Run it as root. apt and Apache stay root, and the script uses `sudo -u www-data` for the files the site will own, including the application tree. Run it again any time. A piece that is already usable prints `name - check`. A piece this run had to add prints `name - installed`, `built`, `linked`, or `enabled`. tusd is the release binary, so no Go compiler is installed. Copy `config.example.php` to `config.php` and create the database from the comments in that file if you want the same run to create the tables. `paths.whisper` stays `whisper-cli`, and the model is `models/ggml-base.en.bin`. For `medium`, choose `medium`/`medium.en` and budget additional CPU time and RAM.
 
-```sh
-git clone https://github.com/ggml-org/whisper.cpp.git
-cmake -S whisper.cpp -B whisper.cpp/build -DCMAKE_BUILD_TYPE=Release
-cmake --build whisper.cpp/build -j2
-cd whisper.cpp && sh ./models/download-ggml-model.sh base.en
-```
+### macOS
 
-Set `paths.whisper` to the resulting `whisper-cli` binary and `paths.whisper_model` to the downloaded model. Model paths are intentionally *not* baked into the application. For `medium`, choose `medium`/`medium.en` and budget additional CPU time and RAM.
-
-### macOS dependencies
-
-`bash bin/install-deps-macos.sh` (Homebrew). Build whisper.cpp as above, change model and binary paths, and configure a USB drive root such as `/Volumes/VideoDrive/video-server`. MySQL and the worker lock should remain on the Mac's internal disk. `deploy/mac-launchd.plist.example` provides an optional launchd schedule.
+`php bin/startmac.php` checks Homebrew, PHP, FFmpeg, tusd, Uppy, hls.js, and whisper.cpp, installs what is missing, and starts tusd when `127.0.0.1:1080` is not already open. A second run prints `tusd - check` and leaves the one that is listening alone. MAMP stays the web server. The lines match the Ubuntu installer: `name - check` when it is already there, and `installed`, `built`, or `linked` when this run had to add it. MySQL and the worker lock stay on the internal disk. `deploy/mac-launchd.plist.example` is an optional launchd schedule.
 
 ### PHP upload limits
 

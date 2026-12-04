@@ -18,13 +18,13 @@ Video files (`mp4`, `m4v`, `mov`, `webm`, `mkv`, `avi`, `mpg`, `mpeg`), `media.y
 
 MAMP is already serving this app at the `base_url` in `config.php`, including a prefix such as `/tsugi-video` and a port such as `8888`.
 
-1. Install the binary. Intel and Apple Silicon use different archives. The script picks from `uname`.
+1. Install what is missing and start tusd. Intel and Apple Silicon use different archives. The script picks from `uname`. A Go compiler is not required.
 
    ```sh
-   bash bin/install-tusd.sh
+   php bin/startmac.php
    ```
 
-   That writes `var/tusd/tusd`. You do not need a Go compiler, Docker, or Node.
+   That writes `var/tusd/tusd` if it is not there, then listens on `127.0.0.1:1080` unless something already has that port. `bash bin/install-tusd.sh` installs only the binary.
 
 2. In `config.php`, set `tus.enabled` to `true`. Leave `listen` at `127.0.0.1:1080` unless that port is taken. Leave `staging` empty to use `{storage}/tus-staging`.
 
@@ -65,7 +65,7 @@ MAMP is already serving this app at the `base_url` in `config.php`, including a 
 
 ## Ubuntu and Apache
 
-The same PHP decides the collection, the path, and the move. Install a Linux binary with `bash bin/install-tusd.sh`, or copy a `tusd_linux_amd64.tar.gz` (or `arm64`) from the [tusd releases](https://github.com/tus/tusd/releases) onto the server and point `tus.binary` at it.
+The same PHP decides the collection, the path, and the move. `sudo bash bin/ubuntu.sh` installs the Linux tusd binary along with the rest of the host. `bash bin/install-tusd.sh` installs only that binary. Either one writes `var/tusd/tusd`. A Go compiler is not required.
 
 Run it as the Apache user so both can read staging and write the collection:
 

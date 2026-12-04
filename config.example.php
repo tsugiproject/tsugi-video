@@ -1,5 +1,14 @@
 <?php
 // Copy to config.php; adjust paths. Never commit config.php or put it under public/.
+// The password below has to match this user. The app creates its own tables.
+//
+// CREATE DATABASE tsugi_video CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+// CREATE USER 'tsugi_video'@'localhost' IDENTIFIED BY 'CHANGE_ME';
+// GRANT ALL PRIVILEGES ON tsugi_video.* TO 'tsugi_video'@'localhost';
+// FLUSH PRIVILEGES;
+//
+// On Linux, when MySQL is a separate server, replace 'localhost' with the IP
+// address of this application server. hostname -I prints that address.
 return [
     'base_url' => 'https://video.tsugi.org', // public playback; this host is the cached one
     'manage_url' => 'https://video-manage.tsugi.org', // same app; leave DNS-only so this host is not cached
