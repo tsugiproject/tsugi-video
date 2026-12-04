@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 
-// Hash the videos named by an inbox media.yaml and queue any SHA-256 this
-// server has not already queued or finished. A Dropbox folder is a fine inbox.
+// Hash the videos named by a folder's media.yaml and queue any SHA-256 this
+// server has not already queued or finished. Pass the folder. There is no default.
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
@@ -19,22 +19,22 @@ function out(string $line): void
 function usage(): void
 {
     echo <<<TXT
-Usage: php bin/start-inbox.php [PATH] [--enqueue] [--limit N]
+Usage: php bin/start-media-scan.php PATH [--enqueue] [--limit N]
 
-Hash the videos named by each media.yaml in the inbox and queue any SHA-256
+Hash the videos named by each media.yaml in PATH and queue any SHA-256
 that is not already queued, processing, or completed.
 
-The inbox is a drop folder (a Dropbox directory works). It holds media.yaml,
-the videos that file names (paths are relative to the media.yaml folder,
-including subfolders), a whisper vocabulary file, and a whisper replacements
-file. A media.yaml one folder down is a separate course.
+PATH holds media.yaml, the videos that file names (paths are relative to the
+media.yaml folder, including subfolders), a whisper vocabulary file, and a
+whisper replacements file. A media.yaml one folder down is a separate course.
+The dashboard passes the selected collection folder.
 
 A run only reports what it would queue. Pass --enqueue to queue videos.
 A file already under {storage}/collections is encoded from that path. A file
 outside collections, with a collection name, is copied to
 collections/{collection}/{relative path} and encoded from there.
 
-  PATH           Drop folder for this run. Omit it to use paths.inbox in config.php
+  PATH           Folder to scan. Required
   --enqueue      Store new videos in collections and queue them
   --dry-run      Report only. This is already the default
   --limit N      Queue at most N new videos (0 means no limit)
@@ -47,7 +47,7 @@ collections/{collection}/{relative path} and encoded from there.
 TXT;
 }
 
-// The drop folder may come before or after the flags. paths.inbox is the default.
+// The folder may come before or after the flags. It is required.
 function parse_inbox_args(array $argv): array
 {
     $path = null;
@@ -64,7 +64,7 @@ function parse_inbox_args(array $argv): array
         if ($arg === '--') {
             for ($rest = $index + 1; $rest < $count; $rest++) {
                 if ($path !== null) {
-                    throw new InvalidArgumentException('Pass one drop folder, or none to use paths.inbox');
+                    throw new InvalidArgumentException('Pass one folder to scan');
                 }
                 $path = $args[$rest];
             }
@@ -138,7 +138,7 @@ function parse_inbox_args(array $argv): array
             throw new InvalidArgumentException('Unknown option: ' . $arg);
         }
         if ($path !== null) {
-            throw new InvalidArgumentException('Pass one drop folder, or none to use paths.inbox');
+            throw new InvalidArgumentException('Pass one folder to scan');
         }
         $path = $arg;
     }
@@ -160,14 +160,11 @@ function parse_inbox_args(array $argv): array
 function inbox_directory(string $given): string
 {
     if ($given === '') {
-        $given = pathof('inbox');
-    }
-    if ($given === '') {
-        throw new InvalidArgumentException('Pass the drop folder, or set paths.inbox in config.php as the default');
+        throw new InvalidArgumentException('Pass the folder to scan');
     }
     $real = realpath($given);
     if ($real === false || !is_dir($real)) {
-        throw new InvalidArgumentException('Inbox folder is missing: ' . $given);
+        throw new InvalidArgumentException('Scan folder is missing: ' . $given);
     }
     return $real;
 }
@@ -188,7 +185,7 @@ function hold_inbox_lock()
 {
     $handle = fopen(dirname(pathof('lock_file')) . '/inbox.lock', 'c');
     if (!$handle || !flock($handle, LOCK_EX | LOCK_NB)) {
-        fwrite(STDERR, "Another start-inbox is already running.\n");
+        fwrite(STDERR, "Another media scan is already running.\n");
         exit(0);
     }
     return $handle;
@@ -417,7 +414,7 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         if ($path === null) {
             $outside = realpath($courseDir . '/' . $relative);
             if ($outside !== false && !str_starts_with($outside, $inbox . '/')) {
-                out('skip  outside inbox  ' . $relative);
+                out('skip  outside folder  ' . $relative);
                 $totals['unsafe']++;
                 continue;
             }
@@ -614,7 +611,7 @@ try {
         throw new InvalidArgumentException('No media.yaml in ' . $inbox . ' or its first-level folders');
     }
 
-    out('inbox: ' . $inbox);
+    out('folder: ' . $inbox);
     if ($dry) {
         out('dry-run');
     }

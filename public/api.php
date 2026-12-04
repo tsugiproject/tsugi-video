@@ -380,7 +380,7 @@ function inbox_scan_start(string $slug, string $dir): array
         throw new RuntimeException('Could not start the media.yaml scan');
     }
     $command = 'nohup ' . escapeshellarg(php_cli_binary())
-        . ' ' . escapeshellarg(dirname(__DIR__) . '/bin/start-inbox.php')
+        . ' ' . escapeshellarg(dirname(__DIR__) . '/bin/start-media-scan.php')
         . ' ' . escapeshellarg($dir)
         . ' --enqueue ' . escapeshellarg('--collection=' . $slug)
         . ' > ' . escapeshellarg($log) . ' 2>&1 & echo $!';

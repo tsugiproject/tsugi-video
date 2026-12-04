@@ -38,7 +38,7 @@ Watch, embed, a collection playlist, HLS, and caption files need no login.
 
 ### Ubuntu
 
-`sudo bash bin/ubuntu.sh` installs the packages, Apache modules, tusd, Uppy, hls.js, and whisper.cpp. Run it as root. apt and Apache stay root, and the script uses `sudo -u www-data` for the files the site will own, including the application tree. Run it again any time. A piece that is already usable prints `name - check`. A piece this run had to add prints `name - installed`, `built`, `linked`, or `enabled`. tusd is the release binary, so no Go compiler is installed. Copy `config.example.php` to `config.php` and create the database from the comments in that file if you want the same run to create the tables. `paths.whisper` stays `whisper-cli`, and the model is `models/ggml-base.en.bin`. For `medium`, choose `medium`/`medium.en` and budget additional CPU time and RAM.
+`sudo bash bin/ubuntu.sh` installs the packages, Apache modules, tusd, Uppy, hls.js, and whisper.cpp. Run it as root. apt and Apache stay root, and the script uses `sudo -u www-data` for the files the site will own, including the application tree. Run it again any time. A piece that is already usable prints `name - check`. The run finishes with `php bin/doctor.php`. A piece this run had to add prints `name - installed`, `built`, `linked`, or `enabled`. tusd is the release binary, so no Go compiler is installed. Copy `config.example.php` to `config.php` and create the database from the comments in that file if you want the same run to create the tables. `paths.whisper` stays `whisper-cli`, and the model is `models/ggml-base.en.bin`. For `medium`, choose `medium`/`medium.en` and budget additional CPU time and RAM.
 
 ### macOS
 
@@ -73,16 +73,15 @@ curl -H 'Authorization: Bearer YOUR_TOKEN' -F 'file=@lecture.mp4' -F 'title=Lect
 
 Job stages are queued, probe, hls, audio, whisper, publish, completed/failed. Progress percent measures FFmpeg media-time during HLS conversion; Whisper presently shows its **stage** rather than numerical percent. A conversion can finish but fail during captions; a retry reruns the job. Per-job logs remain in work directory on failure and published directory on success.
 
-## Inbox
+## Media scan
 
-The dashboard button Process media.yaml runs this scan on the selected collection and queues only videos that do not already have a job. It passes `--collection=NAME`, so a yaml entry that names another collection is skipped. A command-line run without that flag places keys where the yaml says. `paths.inbox` is the default drop folder for the command-line run, for example a Dropbox directory. Pass another folder to read that one instead. Put a course there as `media.yaml` plus the videos it names. Entry keys are paths relative to the `media.yaml` folder, such as `lesson-01-welcome/clip.m4v`, including files in subfolders. Also put a whisper vocabulary file (`*whisper-vocabulary*`) and a replacements file (`*whisper-replacements*`, lines of `incorrect => correct`) in that same folder or in a `whisper/` subfolder. A `media.yaml` one folder down is its own course. Absolute `media_root` and `whisper_root` paths from another machine are not followed.
+The dashboard button Process media.yaml runs this scan on the selected collection and queues only videos that do not already have a job. It passes `--collection=NAME`, so a yaml entry that names another collection is skipped. A command-line run without that flag places keys where the yaml says. Pass the folder that holds `media.yaml` and the videos it names. Entry keys are paths relative to the `media.yaml` folder, such as `lesson-01-welcome/clip.m4v`, including files in subfolders. Also put a whisper vocabulary file (`*whisper-vocabulary*`) and a replacements file (`*whisper-replacements*`, lines of `incorrect => correct`) in that same folder or in a `whisper/` subfolder. A `media.yaml` one folder down is its own course. Absolute `media_root` and `whisper_root` paths from another machine are not followed.
 
 ```sh
-php bin/start-inbox.php                         # report paths.inbox; does not queue
-php bin/start-inbox.php /path/to/this/drop      # report this folder only
-php bin/start-inbox.php /path/to/this/drop --enqueue
-php bin/start-inbox.php /path/to/this/drop --enqueue --collection=PY4E
-php bin/start-inbox.php --limit 1 --enqueue
+php bin/start-media-scan.php /path/to/this/folder
+php bin/start-media-scan.php /path/to/this/folder --enqueue
+php bin/start-media-scan.php /path/to/this/folder --enqueue --collection=PY4E
+php bin/start-media-scan.php /path/to/this/folder --limit 1 --enqueue
 ```
 
 A run only reports unless you pass `--enqueue`. It hashes each video and leaves queued, processing, completed, and failed jobs alone. With `--enqueue`, new files are copied into storage, placed on the collection and logical key from `media.yaml`, and keep that course's vocabulary prompt and replacement rules. A blank key uses the file's path under the collection, not the short name written next to a nested `media.yaml`. Whisper receives the vocabulary as `--prompt`. After transcription, the replacement rules are applied to the caption text and timestamps are left unchanged. One worker is started when anything new is queued. A finished job starts the next worker, which stops if the lock is held or the queue is empty. Cron remains the backstop.

@@ -16,10 +16,12 @@ foreach (['pdo_mysql', 'fileinfo'] as $extension) {
 $mysql = mysql_config();
 echo 'mysql: ' . $mysql['dsn'] . "\n";
 
-foreach (['storage', 'lock_file'] as $key) {
-    echo $key . ': ' . pathof($key) . "\n";
+$storage = rtrim(pathof('storage'), '/');
+echo 'storage: ' . $storage . "\n";
+echo 'lock_file: ' . pathof('lock_file') . "\n";
+foreach (['collections', 'originals', 'work', 'media'] as $dir) {
+    echo $dir . ': ' . ($storage === '' ? '' : $storage . '/' . $dir) . "\n";
 }
-echo 'collections: ' . collections_root() . "\n";
 
 foreach (['ffmpeg', 'ffprobe', 'whisper'] as $key) {
     $binary = pathof($key);
@@ -35,9 +37,11 @@ $model = pathof('whisper_model');
 $ok = is_file($model);
 echo ($ok ? 'OK' : 'WARN') . " model: $model\n";
 
+$requiredMount = cfg()['paths']['required_mount'] ?? null;
+$mountPath = is_string($requiredMount) && $requiredMount !== '' ? ': ' . $requiredMount : '';
 try {
     require_media_mount();
-    echo "OK required media mount\n";
+    echo 'OK required media mount' . $mountPath . "\n";
 } catch (Throwable $error) {
     echo 'WARN ' . $error->getMessage() . "\n";
     $errors++;
@@ -71,13 +75,6 @@ if (tus_enabled()) {
     }
 } else {
     echo "tus: disabled\n";
-}
-
-$inbox = pathof('inbox');
-if ($inbox === '') {
-    echo "inbox: not configured\n";
-} else {
-    echo (is_dir($inbox) ? 'OK' : 'WARN') . " inbox: $inbox\n";
 }
 
 exit($errors ? 1 : 0);

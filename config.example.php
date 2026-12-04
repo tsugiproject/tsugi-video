@@ -35,7 +35,6 @@ return [
         // reads those files in place. Published HLS stays in {storage}/media.
         'storage' => '/efs/video-server',
         'required_mount' => '/efs', // use '/Volumes/VideoDrive' on Mac, or null for local-only testing
-        'inbox' => null, // default drop folder for bin/start-inbox.php; pass a path to use another folder
         'ffmpeg' => 'ffmpeg',
         'ffprobe' => 'ffprobe',
         'whisper' => 'whisper-cli',

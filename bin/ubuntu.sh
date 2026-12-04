@@ -86,7 +86,7 @@ for package in "${packages[@]}"; do
     fi
 done
 if [[ ${#missing[@]} -gt 0 ]]; then
-    apt-get update
+    apt-get update --allow-releaseinfo-change
     apt-get install -y "${missing[@]}"
 fi
 for package in "${packages[@]}"; do
@@ -261,7 +261,16 @@ fi
 
 if [[ "$problems" -eq 0 ]]; then
     echo "ubuntu - check"
+else
+    echo "ubuntu - ${problems} still need attention" >&2
+fi
+
+doctor_status=0
+if [[ -f "$repo/config.php" ]]; then
+    as_www php "$repo/bin/doctor.php" || doctor_status=$?
+fi
+
+if [[ "$problems" -eq 0 && "$doctor_status" -eq 0 ]]; then
     exit 0
 fi
-echo "ubuntu - ${problems} still need attention" >&2
 exit 1
