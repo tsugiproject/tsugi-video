@@ -259,6 +259,63 @@ else
     fi
 fi
 
+# Alias /media/ has to be {storage}/media. A leftover path 403s every playlist
+# and the player spins. This run does not edit the vhost.
+if [[ -f "$repo/config.php" ]]; then
+    media_dir="$(VIDEO_CONFIG="$repo/config.php" php -r '
+        $c = require getenv("VIDEO_CONFIG");
+        $s = $c["paths"]["storage"] ?? "";
+        if (!is_string($s) || trim($s) === "") {
+            exit(1);
+        }
+        echo rtrim($s, "/") . "/media";
+    ' 2>/dev/null || true)"
+    canon_dir() {
+        local path="$1"
+        while [[ "$path" == */ ]]; do
+            path="${path%/}"
+        done
+        if [[ -d "$path" ]]; then
+            readlink -f "$path"
+        else
+            printf '%s\n' "$path"
+        fi
+    }
+    if [[ -z "$media_dir" ]]; then
+        problem "media alias" "config.php has no paths.storage"
+    else
+        expected="$(canon_dir "$media_dir")"
+        alias_targets=()
+        shopt -s nullglob
+        for file in /etc/apache2/sites-enabled/* /etc/apache2/conf-enabled/*; do
+            [[ -f "$file" ]] || continue
+            while IFS= read -r line || [[ -n "$line" ]]; do
+                line="${line%%#*}"
+                if [[ "$line" =~ ^[[:space:]]*Alias[[:space:]]+\"?/media/?\"?[[:space:]]+\"?([^\"[:space:]]+) ]]; then
+                    alias_targets+=("${BASH_REMATCH[1]}")
+                fi
+            done < "$file"
+        done
+        shopt -u nullglob
+        if [[ ${#alias_targets[@]} -eq 0 ]]; then
+            problem "media alias" "no enabled Alias /media/ for $expected"
+        else
+            alias_bad=""
+            for target in "${alias_targets[@]}"; do
+                if [[ "$(canon_dir "$target")" != "$expected" ]]; then
+                    alias_bad="$target"
+                    break
+                fi
+            done
+            if [[ -n "$alias_bad" ]]; then
+                problem "media alias" "Alias /media/ is $alias_bad; storage media is $expected"
+            else
+                check "media alias"
+            fi
+        fi
+    fi
+fi
+
 doctor_status=0
 if [[ -f "$repo/config.php" ]]; then
     as_www php "$repo/bin/doctor.php" || doctor_status=$?
