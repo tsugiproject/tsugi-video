@@ -13,7 +13,7 @@ $repo = dirname(__DIR__);
 $script = $repo . '/bin/macos.sh';
 passthru('bash ' . escapeshellarg($script), $status);
 if ($status !== 0) {
-    exit($status === null ? 1 : $status);
+    exit($status);
 }
 
 require $repo . '/src/bootstrap.php';
