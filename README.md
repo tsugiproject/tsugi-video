@@ -42,7 +42,7 @@ Watch, embed, a collection playlist, HLS, and caption files need no login.
 
 ### macOS
 
-`php bin/startmac.php` checks Homebrew, PHP, FFmpeg, tusd, Uppy, hls.js, and whisper.cpp, installs what is missing, and starts tusd when `127.0.0.1:1080` is not already open. A second run prints `tusd - check` and leaves the one that is listening alone. MAMP stays the web server. The lines match the Ubuntu installer: `name - check` when it is already there, and `installed`, `built`, or `linked` when this run had to add it. MySQL and the worker lock stay on the internal disk. `deploy/mac-launchd.plist.example` is an optional launchd schedule.
+`php bin/startmac.php` runs `bin/macos.sh`, then starts tusd when `127.0.0.1:1080` is not already open. That script checks Homebrew, PHP, FFmpeg, tusd, Uppy, hls.js, and whisper.cpp, installs what is missing, and finishes with `php bin/doctor.php`. A warning from doctor fails the run before tusd starts. A second run prints `tusd - check` and leaves the one that is listening alone. MAMP stays the web server. The lines match the Ubuntu installer: `name - check` when it is already there, and `installed`, `built`, or `linked` when this run had to add it. MySQL and the worker lock stay on the internal disk. `deploy/mac-launchd.plist.example` is an optional launchd schedule.
 
 ### PHP upload limits
 

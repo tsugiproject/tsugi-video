@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Idempotent macOS setup. Each line is "<name> - check" when that piece is
 # already usable, or "<name> - installed" (or built, linked) when this run
-# had to fix it. MAMP stays the web server. This script does not start tusd;
-# php bin/startmac.php does that after these checks.
+# had to fix it. MAMP stays the web server. The run finishes with
+# php bin/doctor.php, and a warning there fails the run. This script does
+# not start tusd; php bin/startmac.php does that after these checks.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -37,11 +38,23 @@ if ! command -v brew >/dev/null 2>&1; then
 fi
 check "homebrew"
 
+# Install a missing formula only. brew install otherwise updates Homebrew,
+# upgrades an outdated formula and its dependents, and then cleans the cellar.
+export HOMEBREW_NO_AUTO_UPDATE=1
+export HOMEBREW_NO_ENV_HINTS=1
+export HOMEBREW_NO_INSTALL_UPGRADE=1
+export HOMEBREW_NO_INSTALL_CLEANUP=1
+export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+export HOMEBREW_NO_AUTOREMOVE=1
+
 php_is_ready() {
-    local bin="$1"
+    local bin="$1" modules
     [[ -x "$bin" ]] || return 1
     "$bin" -r 'exit(PHP_VERSION_ID >= 80100 ? 0 : 1);' >/dev/null 2>&1 || return 1
-    "$bin" -m 2>/dev/null | grep -qx 'pdo_mysql'
+    # grep -q closes the pipe early. PHP exits 255 on that SIGPIPE, and
+    # pipefail then reports a present pdo_mysql as missing.
+    modules="$("$bin" -m 2>/dev/null || true)"
+    grep -qx 'pdo_mysql' <<<"$modules"
 }
 
 mamp_php=""
@@ -57,6 +70,8 @@ if command -v php >/dev/null 2>&1 && php_is_ready "$(command -v php)"; then
 elif [[ -n "$mamp_php" ]] && php_is_ready "$mamp_php"; then
     php_bin="$mamp_php"
     check "php $($php_bin -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;') (MAMP)"
+elif brew list --formula php >/dev/null 2>&1; then
+    problem "php" "Homebrew PHP is installed but pdo_mysql is missing"
 else
     brew install php
     php_bin="$(brew --prefix)/bin/php"
@@ -240,6 +255,14 @@ else
     else
         problem "database" "MySQL is not accepting the config.php connection"
     fi
+fi
+
+doctor_status=0
+if [[ -n "$php_bin" && -f "$repo/config.php" ]]; then
+    "$php_bin" "$repo/bin/doctor.php" || doctor_status=$?
+fi
+if [[ "$doctor_status" -ne 0 ]]; then
+    problems=$((problems + 1))
 fi
 
 if [[ "$problems" -eq 0 ]]; then
