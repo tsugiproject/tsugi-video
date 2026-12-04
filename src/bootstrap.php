@@ -1271,6 +1271,52 @@ function require_placement_pair(string $collection, string $key): void
     }
 }
 
+// CPU-heavy work yields to Apache. It still uses every core it was given.
+// nice -n 19 on Linux and macOS. ionice -c 3 on Linux when that program exists.
+/**
+ * @param list<string> $args
+ * @return list<string>
+ */
+function polite_argv(array $args): array
+{
+    $prefix = [];
+    if (PHP_OS_FAMILY === 'Linux') {
+        $ionice = polite_program('ionice');
+        if ($ionice !== null) {
+            $prefix[] = $ionice;
+            $prefix[] = '-c';
+            $prefix[] = '3';
+        }
+    }
+    $nice = polite_program('nice');
+    if ($nice !== null) {
+        $prefix[] = $nice;
+        $prefix[] = '-n';
+        $prefix[] = '19';
+    }
+    return array_merge($prefix, $args);
+}
+
+function polite_program(string $name): ?string
+{
+    /** @var array<string, string|null> $found */
+    static $found = [];
+    if (array_key_exists($name, $found)) {
+        return $found[$name];
+    }
+    foreach (['/usr/bin/' . $name, '/bin/' . $name] as $path) {
+        if (is_executable($path)) {
+            return $found[$name] = $path;
+        }
+    }
+    $located = shell_exec('command -v ' . escapeshellarg($name) . ' 2>/dev/null');
+    $located = is_string($located) ? trim($located) : '';
+    if ($located !== '' && is_executable($located)) {
+        return $found[$name] = $located;
+    }
+    return $found[$name] = null;
+}
+
 // Start one worker and return. If a worker holds the lock, the new process exits immediately.
 function start_worker(): void
 {

@@ -19,6 +19,7 @@ function logmsg(string $message): void
 }
 
 // Run a command without a shell. Stdout can feed a progress callback; stderr is appended to the job log.
+// Encoding, audio extraction, and transcription go through here, so they run at low priority.
 function command_run(array $args, ?callable $progress = null): void
 {
     global $log;
@@ -27,11 +28,12 @@ function command_run(array $args, ?callable $progress = null): void
         1 => ['pipe', 'w'],
         2 => ['file', $log, 'a'],
     ];
+    $command = polite_argv($args);
     logmsg('Running: ' . implode(' ', array_map(
         static fn (string $arg): string => preg_match('/\s/', $arg) ? escapeshellarg($arg) : $arg,
-        $args
+        $command
     )));
-    $process = proc_open($args, $spec, $pipes, null, null, ['bypass_shell' => true]);
+    $process = proc_open($command, $spec, $pipes, null, null, ['bypass_shell' => true]);
     if (!is_resource($process)) {
         throw new RuntimeException('Could not launch ' . ($args[0] ?? 'command'));
     }
