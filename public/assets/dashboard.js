@@ -435,19 +435,26 @@ if(collectionField){
 document.querySelector('main').addEventListener('click', async (event) => {
   const copy = event.target.closest('button[data-copy]');
   if (copy) {
+    const restoreTitle = copy.title || 'Copy embed link';
+    const restoreLabel = copy.getAttribute('aria-label') || restoreTitle;
+    const textButton = copy.classList.contains('texty');
+    const restoreText = textButton ? copy.textContent : '';
+    const restore = () => {
+      copy.classList.remove('copied');
+      copy.title = restoreTitle;
+      copy.setAttribute('aria-label', restoreLabel);
+      if (textButton) copy.textContent = restoreText;
+    };
     try {
       await navigator.clipboard.writeText(copy.dataset.copy);
       copy.classList.add('copied');
       copy.title = 'Copied';
       copy.setAttribute('aria-label', 'Copied');
-      setTimeout(() => {
-        copy.classList.remove('copied');
-        copy.title = 'Copy embed link';
-        copy.setAttribute('aria-label', 'Copy embed link');
-      }, 1200);
+      if (textButton) copy.textContent = 'Copied';
+      setTimeout(restore, 1200);
     } catch (err) {
       copy.title = 'Copy failed';
-      setTimeout(() => { copy.title = 'Copy embed link'; }, 1200);
+      setTimeout(restore, 1200);
     }
     return;
   }

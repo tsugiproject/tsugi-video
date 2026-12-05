@@ -23,12 +23,12 @@ The jobs table follows the selected collection, including for a superuser. No se
 
 The browser calls `/api/` with the session cookie, and those calls stay inside the collections that account owns. `api_token` and the admin Basic password are one operator. That caller can name any approved collection. Do not give the token to a tenant.
 
-Watch, embed, a collection playlist, HLS, and caption files need no login.
+Watch, embed, a collection playlist, a JSON Catalog, HLS, and caption files need no login.
 
 ## Quick start
 
 1. Install PHP 8.1+ with `pdo_mysql`, FFmpeg, FFprobe, whisper.cpp and a Whisper model. See install notes below. Create a MySQL database and set `mysql` in `config.php`.
-2. `cp config.example.php config.php` and **edit** `base_url`, `manage_url`, credentials, MySQL, storage, and binary paths. Use a unique random password and API token. Don't keep `CHANGE_ME` placeholders. Leave `google_client_id` empty for a dev login that asks for an email and `dev_password`. Set the client id and secret to require Google, register `{base_url}/login.php` as a redirect URI, and list operator emails in `super_users`. When `manage_url` is a different host, register that host's `/login.php` too, because sign-in uses the host you opened. `base_url` is the public cached host (`https://video.tsugi.org`). `manage_url` is the same app on `https://video-manage.tsugi.org`; leave that DNS record unproxied so Cloudflare does not cache it and the name shows the server address. Copied watch and embed links always use `base_url`. Omit `manage_url`, or set it to the same value, when there is only one host. When `manage_url` is a different host, that host is where sign-in, the dashboard, and the API are accepted. The public host serves watch, embed, and playlist pages only. Any other URL there says the server is read-only, unless `redirect_to` is set, in which case the public host redirects there. The public response never names the management host. Opening a watch or embed URL on the management host redirects to the public host.
+2. `cp config.example.php config.php` and **edit** `base_url`, `manage_url`, credentials, MySQL, storage, and binary paths. Use a unique random password and API token. Don't keep `CHANGE_ME` placeholders. Leave `google_client_id` empty for a dev login that asks for an email and `dev_password`. Set the client id and secret to require Google, register `{base_url}/login.php` as a redirect URI, and list operator emails in `super_users`. When `manage_url` is a different host, register that host's `/login.php` too, because sign-in uses the host you opened. `base_url` is the public cached host (`https://video.tsugi.org`). `manage_url` is the same app on `https://video-manage.tsugi.org`; leave that DNS record unproxied so Cloudflare does not cache it and the name shows the server address. Copied watch and embed links always use `base_url`. Omit `manage_url`, or set it to the same value, when there is only one host. When `manage_url` is a different host, that host is where sign-in, the dashboard, and the API are accepted. The public host serves watch, embed, playlist, and JSON Catalog responses only. Any other URL there says the server is read-only, unless `redirect_to` is set, in which case the public host redirects there. The public response never names the management host. Opening a watch or embed URL on the management host redirects to the public host.
 3. Set `paths.required_mount` to `/Volumes/VideoDrive` on macOS or `/efs` on Ubuntu; this is checked on install, enqueue, worker startup, and publication. For local filesystem testing use `null`.
 4. `php bin/install.php`; `php bin/doctor.php`.
 5. `bash bin/install-hlsjs.sh` to install a local copy of hls.js (the player will not contact an external CDN).
@@ -42,13 +42,25 @@ Watch, embed, a collection playlist, HLS, and caption files need no login.
 
 ### macOS
 
-`php bin/startmac.php` runs `bin/macos.sh`, then starts tusd when `127.0.0.1:1080` is not already open. That script checks Homebrew, PHP, FFmpeg, tusd, Uppy, hls.js, and whisper.cpp, installs what is missing, and finishes with `php bin/doctor.php`. A warning from doctor fails the run before tusd starts. A second run prints `tusd - check` and leaves the one that is listening alone. MAMP stays the web server. The lines match the Ubuntu installer: `name - check` when it is already there, and `installed`, `built`, or `linked` when this run had to add it. MySQL and the worker lock stay on the internal disk. `deploy/mac-launchd.plist.example` is an optional launchd schedule.
+`bash bin/macos.sh` checks Homebrew, PHP, FFmpeg, tusd, Uppy, hls.js, and whisper.cpp, installs what is missing, and finishes with `php bin/doctor.php`. A warning from doctor fails the run before tusd starts. When those checks pass and `tus.enabled` is on, tusd listens on the address in `config.php` (`127.0.0.1:1080` unless that is changed). If `tus.enabled` is off, the run stops with `tusd - set tus.enabled in config.php` and does not launch it. A second run prints `tusd - check` and leaves the one that is listening alone. MAMP stays the web server. The lines match the Ubuntu installer: `name - check` when it is already there, and `installed`, `built`, `linked`, or `started` when this run had to add it. MySQL and the worker lock stay on the internal disk. `deploy/mac-launchd.plist.example` is an optional launchd schedule.
 
 ### PHP upload limits
 
 Adjust `upload_max_filesize`, `post_max_size`, `max_execution_time`, `max_input_time`, and potentially Apache `LimitRequestBody` for the one-file form. A video already in a collection folder can be queued without uploading it again.
 
 Folder upload uses tus and does not go through those PHP limits. It stores files in the collection and does not encode them. `tus.enabled` turns it on. See `docs/browser-uploads.md`.
+
+## JSON Catalog
+
+Each collection has a public catalog at `{base_url}/watch/{collection}/catalog.json`. The content type is `application/feed+json`. Finished videos are listed in the same logical-key order as the collection playlist. An item's `url` is the embed link an author copies into a lesson. A collection with nothing ready to play has an empty `items` array. Queued, processing, and failed videos are left out. The catalog address stays the same as videos are added, removed, reordered, or replaced.
+
+The Library page has a **JSON Catalog** link for the selected collection. Open it, or copy that URL into another application. The catalog title is the collection name. Item tags are the tags already stored from `media.yaml`. There is no collection description and no thumbnail, so those optional fields are omitted. Every property in the document is a JSON Feed field. A future Tsugi-only property would be grouped under `_tsugi` on the catalog or on an item, and that object is left out when it would be empty.
+
+The document shape is a proposed way to use JSON Feed 1.1 for resource discovery. See [docs/json-catalog.md](docs/json-catalog.md). No login is required. Finished video is public, as it is for watch and embed.
+
+```sh
+curl -sS https://video.tsugi.org/watch/PY4E/catalog.json
+```
 
 ## API
 
@@ -92,7 +104,7 @@ A finished video has a Captions link on the dashboard and in the library. Upload
 
 ## Security and operational notes
 
-- Watch, embed, a collection playlist, HLS, and caption files have no authentication. Finished video is public on purpose.
+- Watch, embed, a collection playlist, a JSON Catalog, HLS, and caption files have no authentication. Finished video is public on purpose. The catalog lists only finished videos and does not include file paths, queue state, or errors.
 - The dashboard, job logs, caption editing, and `/api/` require a signed-in account or the operator token. An account sees the collections it owns. The token sees all of them.
 - No viewer analytics yet. Apache access logs may still collect IP addresses by default; configure retention according to your policy.
 - Production should require HTTPS and set restrictive upload limits, a private admin path or additional IP restrictions, and rate limiting. The operator Basic password is acceptable only over HTTPS. Keep `api_token` on the server.

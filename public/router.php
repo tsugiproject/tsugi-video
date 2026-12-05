@@ -49,6 +49,12 @@ if (preg_match('~^/watch/([A-Za-z0-9][A-Za-z0-9._-]*)$~', $uri, $matches)) {
     return true;
 }
 
+if (preg_match('~^/watch/([A-Za-z0-9][A-Za-z0-9._-]*)/catalog\.json$~', $uri, $matches)) {
+    $_GET['collection'] = $matches[1];
+    require __DIR__ . '/catalog.php';
+    return true;
+}
+
 if (preg_match('~^/(watch|embed)/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)$~', $uri, $matches)) {
     $_GET['collection'] = $matches[2];
     $_GET['key'] = $matches[3];

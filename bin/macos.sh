@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Idempotent macOS setup. Each line is "<name> - check" when that piece is
-# already usable, or "<name> - installed" (or built, linked) when this run
-# had to fix it. MAMP stays the web server. The run finishes with
-# php bin/doctor.php, and a warning there fails the run. This script does
-# not start tusd; php bin/startmac.php does that after these checks.
+# already usable, or "<name> - installed" (or built, linked, started) when
+# this run had to fix it. MAMP stays the web server. The run finishes with
+# php bin/doctor.php, and a warning there fails the run before tusd starts.
+# When the checks pass, one tusd listens on the address in config.php.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,6 +29,60 @@ fixed() {
 problem() {
     printf '%s - %s\n' "$1" "$2" >&2
     problems=$((problems + 1))
+}
+
+tusd_port_open() {
+    "$php_bin" -r 'exit(@fsockopen($argv[1], (int) $argv[2], $errno, $errstr, 0.3) ? 0 : 1);' "$1" "$2"
+}
+
+# Doctor has already passed. Start tusd unless that port is taken.
+start_tusd() {
+    local err listen status message host port dir log pid try
+    err="$(mktemp)"
+    listen="$("$php_bin" -r 'require "src/bootstrap.php";
+if (!tus_enabled()) { fwrite(STDERR, "disabled\n"); exit(2); }
+try { $listen = tus_listen(); }
+catch (Throwable $error) { fwrite(STDERR, $error->getMessage(), "\n"); exit(1); }
+echo $listen["host"], " ", $listen["port"], "\n";' 2>"$err")" && status=0 || status=$?
+    if [[ "$status" -ne 0 ]]; then
+        if [[ "$status" -eq 2 ]]; then
+            message="set tus.enabled in config.php"
+        else
+            message="$(head -n 1 "$err")"
+            [[ -n "$message" ]] || message="could not read tus.listen"
+        fi
+        rm -f "$err"
+        problem "tusd" "$message"
+        return
+    fi
+    rm -f "$err"
+    read -r host port <<<"$listen"
+    host="${host#\[}"
+    host="${host%\]}"
+    if tusd_port_open "$host" "$port"; then
+        check "tusd"
+        return
+    fi
+    dir="$repo/var"
+    if [[ ! -d "$dir" ]] && ! mkdir -p "$dir"; then
+        problem "tusd" "could not create var/ for the log"
+        return
+    fi
+    log="$dir/tusd.log"
+    pid="$(nohup "$php_bin" "$repo/bin/tusd.php" >>"$log" 2>&1 & echo $!)"
+    if [[ -z "$pid" || "$pid" -lt 1 ]]; then
+        problem "tusd" "did not start. See var/tusd.log"
+        return
+    fi
+    printf '%s\n' "$pid" >"$dir/tusd.pid"
+    for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        sleep 0.25
+        if tusd_port_open "$host" "$port"; then
+            fixed "tusd" started
+            return
+        fi
+    done
+    problem "tusd" "did not open ${host}:${port}. See var/tusd.log"
 }
 
 if ! command -v brew >/dev/null 2>&1; then
@@ -263,6 +317,10 @@ if [[ -n "$php_bin" && -f "$repo/config.php" ]]; then
 fi
 if [[ "$doctor_status" -ne 0 ]]; then
     problems=$((problems + 1))
+fi
+
+if [[ "$problems" -eq 0 ]]; then
+    start_tusd
 fi
 
 if [[ "$problems" -eq 0 ]]; then

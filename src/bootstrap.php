@@ -450,7 +450,8 @@ function public_request_is_playback(): bool
     $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
     return $script === 'player.php' || str_ends_with($script, '/player.php')
         || $script === 'media.php' || str_ends_with($script, '/media.php')
-        || $script === 'playlist.php' || str_ends_with($script, '/playlist.php');
+        || $script === 'playlist.php' || str_ends_with($script, '/playlist.php')
+        || $script === 'catalog.php' || str_ends_with($script, '/catalog.php');
 }
 
 // A disallowed public-host URL redirects when redirect_to is set. Otherwise it says the server is read-only.
@@ -490,11 +491,17 @@ function redirect_playback_to_public_host(): void
         $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
         $isPlayer = $script === 'player.php' || str_ends_with($script, '/player.php');
         $isPlaylist = $script === 'playlist.php' || str_ends_with($script, '/playlist.php');
-        if (!$isPlayer && !$isPlaylist) {
+        $isCatalog = $script === 'catalog.php' || str_ends_with($script, '/catalog.php');
+        if (!$isPlayer && !$isPlaylist && !$isCatalog) {
             return;
         }
         $collection = (string) ($_GET['collection'] ?? '');
-        if ($isPlaylist) {
+        if ($isCatalog) {
+            if ($collection === '') {
+                return;
+            }
+            $path = '/watch/' . rawurlencode($collection) . '/catalog.json';
+        } elseif ($isPlaylist) {
             if ($collection === '') {
                 return;
             }
@@ -1756,6 +1763,73 @@ function collection_playlist(string $name): ?array
         ];
     }
     return ['collection' => $collection, 'videos' => $videos];
+}
+
+// JSON Catalog for one collection: a JSON Feed 1.1 document whose items are the
+// finished videos, in the playlist's logical-key order. Null when the name is
+// not a collection. An approved collection with nothing ready to play is an
+// empty items array. The item URL is the embed link an author copies.
+/**
+ * @return array{version:string,title:string,home_page_url:string,items:list<array<string,mixed>>}|null
+ */
+function json_catalog(string $name): ?array
+{
+    try {
+        $name = placement_token($name);
+    } catch (InvalidArgumentException) {
+        return null;
+    }
+    $stored = collection_by_slug($name);
+    $collection = is_array($stored) ? (string) $stored['slug'] : '';
+    if ($collection === '') {
+        $statement = db()->prepare('SELECT collection FROM placements WHERE collection = ? LIMIT 1');
+        $statement->execute([$name]);
+        $found = $statement->fetchColumn();
+        if (!is_string($found)) {
+            return null;
+        }
+        $collection = $found;
+    }
+    $statement = db()->prepare('SELECT p.logical_key, j.title, j.description, j.tags, j.original_name FROM placements p JOIN jobs j ON j.id = p.job_id WHERE p.collection = ? AND j.status = ? ORDER BY p.logical_key');
+    $statement->execute([$collection, 'completed']);
+    $items = [];
+    foreach ($statement->fetchAll() as $video) {
+        $url = public_url('/embed/' . rawurlencode($collection) . '/' . rawurlencode((string) $video['logical_key']));
+        // These keys are JSON Feed 1.1 fields. A Tsugi-only property goes in
+        // `_tsugi` on this item, and that object is omitted while it is empty.
+        $item = [
+            'id' => $url,
+            'url' => $url,
+            'title' => display_title($video),
+            'content_text' => job_description($video) ?? '',
+        ];
+        $tags = job_tags($video);
+        if ($tags !== []) {
+            $item['tags'] = $tags;
+        }
+        $items[] = $item;
+    }
+    // Same rule one level up: only JSON Feed fields. A catalog-level
+    // Tsugi-only property would be a `_tsugi` object next to `items`.
+    return [
+        'version' => 'https://jsonfeed.org/version/1.1',
+        'title' => $collection,
+        'home_page_url' => public_url('/watch/' . rawurlencode($collection)),
+        'items' => $items,
+    ];
+}
+
+/** @param array<string, mixed> $catalog */
+function json_catalog_document(array $catalog): string
+{
+    $json = json_encode(
+        $catalog,
+        JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+    );
+    if (!is_string($json)) {
+        throw new RuntimeException('Could not encode JSON Catalog');
+    }
+    return $json . "\n";
 }
 
 function search_collections(string $query): array

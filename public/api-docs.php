@@ -31,7 +31,7 @@ $play = public_base_url();
     </header>
 
     <section>
-        <p>Every <code>/api/</code> call needs the admin user and password, or a Bearer token from <code>config.php</code>. These examples use the token. curl and Python do not send an Origin header, which is what the write check expects. A browser on another site cannot call the write endpoints with the admin password. When <code>manage_url</code> is a different host, open these examples on that host. The public host serves watch pages, embed pages, and collection playlists only.</p>
+        <p>Every <code>/api/</code> call needs the admin user and password, or a Bearer token from <code>config.php</code>. These examples use the token. curl and Python do not send an Origin header, which is what the write check expects. A browser on another site cannot call the write endpoints with the admin password. When <code>manage_url</code> is a different host, open these examples on that host. The public host serves watch pages, embed pages, collection playlists, and JSON Catalogs only.</p>
         <p>The API queues work. Cron starts the worker. A request handled by Apache does not start one, because an Apache restart would kill it. The same file uploaded again is the same job. A new file uploaded with an existing collection and logical key becomes the video at that key.</p>
         <nav>
             <a href="#setup">Setup</a>
@@ -337,6 +337,22 @@ $play = public_base_url();
         <h2>Watch and embed</h2>
         <p>Playback URLs are public. <code>watch_url</code> and <code>embed_url</code> on the job always address that exact file. Each entry in <code>placements</code> addresses the collection and key, and follows whatever video you upload to that key next.</p>
         <p><code><?= e($play) ?>/watch/PY4E</code> is the collection playlist. Finished videos are listed by logical key. Choosing a title plays that video in the page. <code><?= e($play) ?>/watch/PY4E.json</code> is the same list. Each video has its <code>logical_key</code>, <code>embed_url</code>, and the job columns: <code>id</code>, <code>title</code>, <code>description</code>, <code>tags</code>, <code>display_title</code>, <code>original_name</code>, <code>status</code>, <code>stage</code>, <code>progress</code>, <code>duration</code>, <code>captions</code>, <code>error</code>, <code>created_at</code>, <code>started_at</code>, <code>finished_at</code>, <code>updated_at</code>, and <code>views</code>. <code>tags</code> is the list of comma-separated tags from <code>media.yaml</code>. A browser on another site can read the JSON. An unknown collection is 404.</p>
+        <p><code><?= e($play) ?>/watch/PY4E/catalog.json</code> is the collection's JSON Catalog. The content type is <code>application/feed+json</code>. It is a JSON Feed 1.1 document used for resource discovery, described in <code>docs/json-catalog.md</code>. The fields it returns are JSON Feed fields. A Tsugi-only property would be under <code>_tsugi</code>, which is omitted while there is nothing to put there. Finished videos are in the same logical-key order. Each item's <code>id</code> and <code>url</code> are the embed link an author copies into a lesson. <code>content_text</code> is the description, or an empty string. <code>tags</code> is included when the video has tags. A collection with no finished videos has an empty <code>items</code> array. Queued, processing, and failed videos are left out. No login is required. An unknown collection is 404. The Library page links to this URL for the selected collection.</p>
+        <?php example(
+            <<<SH
+            curl -sS -D - "$play/watch/PY4E/catalog.json"
+            SH,
+            <<<PY
+            import json
+            import urllib.request
+
+            with urllib.request.urlopen("$play/watch/PY4E/catalog.json") as response:
+                catalog = json.load(response)
+            print(response.headers.get("Content-Type"))
+            for item in catalog["items"]:
+                print(item["title"], item["url"])
+            PY
+        ); ?>
         <?php example(
             <<<SH
             curl -sS "$play/watch/PY4E.json"

@@ -20,15 +20,15 @@ Process media.yaml looks for a WebVTT that mirrors the video: `lesson-01/clip.m4
 
 MAMP is already serving this app at the `base_url` in `config.php`, including a prefix such as `/tsugi-video` and a port such as `8888`.
 
-1. Install what is missing and start tusd. Intel and Apple Silicon use different archives. The script picks from `uname`. A Go compiler is not required.
+1. In `config.php`, set `tus.enabled` to `true`. Leave `listen` at `127.0.0.1:1080` unless that port is taken. Leave `staging` empty to use `{storage}/tus-staging`.
+
+2. Install what is missing and start tusd. Intel and Apple Silicon use different archives. The script picks from `uname`. A Go compiler is not required.
 
    ```sh
-   php bin/startmac.php
+   bash bin/macos.sh
    ```
 
-   That writes `var/tusd/tusd` if it is not there, then listens on `127.0.0.1:1080` unless something already has that port. `bash bin/install-tusd.sh` installs only the binary.
-
-2. In `config.php`, set `tus.enabled` to `true`. Leave `listen` at `127.0.0.1:1080` unless that port is taken. Leave `staging` empty to use `{storage}/tus-staging`.
+   That writes `var/tusd/tusd` if it is not there, then listens on `127.0.0.1:1080` unless something already has that port. `bash bin/install-tusd.sh` installs only the binary. A second run prints `tusd - check` and leaves the process that is already listening alone.
 
 3. Turn on Apache's proxy modules. In MAMP's `httpd.conf` the lines are often commented:
 
@@ -53,7 +53,7 @@ MAMP is already serving this app at the `base_url` in `config.php`, including a 
 
    The `RequestHeader unset` lines drop a host the browser or another proxy already set. mod_proxy then adds it once. Setting `X-Forwarded-Host` yourself makes tusd advertise the host twice and the upload fails. If MAMP's `RequestReadTimeout` gives up on a slow chunk, raise it. A 32 MiB chunk on a slow link needs more than a few seconds. Restart Apache after a change to `httpd.conf`. The `.htaccess` proxy does not need a restart.
 
-5. Run tusd in the foreground and leave that terminal open:
+5. The script in step 2 leaves tusd running in the background and writes `var/tusd.log`. To watch it in this terminal instead, stop that process and run:
 
    ```sh
    php bin/tusd.php
