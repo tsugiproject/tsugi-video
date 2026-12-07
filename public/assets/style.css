@@ -66,6 +66,7 @@ td.job-failed{color:#b42318}
 @keyframes spin{to{transform:rotate(360deg)}}
 button.busy{display:inline-flex;align-items:center;gap:.45em}
 button.busy::before{content:"";width:.85em;height:.85em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+button.texty.busy:disabled{opacity:.85;cursor:wait}
 #enqueue-dialog button:disabled{opacity:.7;cursor:not-allowed}
 .key-replace{color:#9a6700;margin:8px 0 0}
 .key-replace[hidden]{display:none}

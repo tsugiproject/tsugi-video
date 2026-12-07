@@ -113,6 +113,7 @@ function sizeLabel(bytes){
 let browsePath='';
 let browseCollection='';
 let browseTicket=0;
+let mediaScanPath=null;
 function savedFolder(collection){
  try{
   const saved=JSON.parse(sessionStorage.getItem('tsugi-video-folder')||'null');
@@ -200,6 +201,7 @@ function showStored(folder, chosen){
   const size=document.createElement('td');
   const job=document.createElement('td');
   const action=document.createElement('td');
+  action.className='file-actions';
   const button=document.createElement('button');
   button.type='button';
   button.textContent='Delete';
@@ -241,6 +243,24 @@ function showStored(folder, chosen){
     enqueue.dataset.enqueueName=entry.name;
    }
    action.append(enqueue,' · ');
+  }
+  if(entry.name==='media.yaml'){
+   const process=document.createElement('button');
+   process.type='button';
+   process.className='texty';
+   const running=mediaScanPath!==null&&mediaScanPath===entry.path;
+   process.textContent=running?'Processing':'Process';
+   if(running){
+    process.disabled=true;
+    process.classList.add('busy');
+    process.setAttribute('aria-busy','true');
+   }else if(mediaScanPath!==null){
+    process.disabled=true;
+    process.title='A media.yaml scan is already running';
+   }else{
+    process.dataset.process=entry.path;
+   }
+   action.append(process,' · ');
   }
   if(entry.kind!=='dir'){
    const link=document.createElement('a');
@@ -336,19 +356,6 @@ function refresh(){
  if(document.getElementById('files')||document.getElementById('yaml-census')) refreshIncoming();
  if(document.getElementById('jobs')) refreshJobs();
 }
-const form=document.getElementById('upload');
-if(form){
-const fileInput=form.querySelector('input[type=file]');
-const fileName=document.getElementById('file-name');
-if(fileInput) fileInput.addEventListener('change',()=>{
- const chosen=fileInput.files[0];
- if(fileName) fileName.textContent=chosen?chosen.name:'No file chosen';
- uploadDerivedKey=chosen?logicalKeyFromPath(chosen.name):'';
- if(logicalKeyField) logicalKeyField.placeholder=uploadDerivedKey||'Optional';
- showDefaultKey(document.getElementById('logical-key-note'), uploadDerivedKey);
- watchLogicalKey(logicalKeyField, uploadDerivedKey, document.getElementById('logical-key-replace'));
-});
-const queueYaml=document.getElementById('queue-yaml');
 function scanMessage(text, running){
  if(running) return 'Scanning media.yaml…';
  const queued=(text.match(/^Queued: (\d+)/m)||[])[1];
@@ -370,14 +377,50 @@ async function readScan(collection){
  if(!r.ok) throw new Error(data.error||'Could not read the scan');
  return data;
 }
-if(queueYaml) queueYaml.addEventListener('click',async()=>{
- const output=document.getElementById('upload-status');
- const collection=form.collection.value.trim();
- if(!collection){output.textContent='Choose a collection.';return;}
- queueYaml.disabled=true;
- output.textContent='Scanning media.yaml…';
+function markMediaScan(activeButton, busyLabel){
+ document.querySelectorAll('button[data-process]').forEach(el=>{
+  el.disabled=true;
+  if(el===activeButton){
+   el.classList.add('busy');
+   el.textContent=busyLabel;
+   el.setAttribute('aria-busy','true');
+  }else{
+   el.title='A media.yaml scan is already running';
+  }
+ });
+}
+function clearMediaScan(activeButton, restoreLabel){
+ document.querySelectorAll('button[data-process]').forEach(el=>{
+  el.disabled=false;
+  el.classList.remove('busy');
+  el.textContent='Process';
+  el.removeAttribute('aria-busy');
+  el.removeAttribute('title');
+ });
+ if(activeButton && activeButton.id==='queue-yaml' && activeButton.isConnected){
+  activeButton.disabled=false;
+  activeButton.classList.remove('busy');
+  activeButton.textContent=restoreLabel;
+  activeButton.removeAttribute('aria-busy');
+ }
+}
+async function runMediaScan(collection, path, button, statusEl, busyLabel){
+ if(mediaScanPath!==null) return;
+ if(!collection){ if(statusEl) statusEl.textContent='Choose a collection.'; return; }
+ mediaScanPath=path;
+ const restoreLabel=button.textContent;
+ button.disabled=true;
+ button.classList.add('busy');
+ button.textContent=busyLabel;
+ button.setAttribute('aria-busy','true');
+ markMediaScan(button, busyLabel);
+ if(statusEl) statusEl.textContent='Scanning media.yaml…';
  try{
-  const started=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/queue'),{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  const started=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/queue'),{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify(path?{path}:{}),
+  });
   const startedText=await started.text();
   let data;
   try{data=JSON.parse(startedText);}catch{throw new Error((startedText||'Could not queue media.yaml').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,240));}
@@ -385,12 +428,32 @@ if(queueYaml) queueYaml.addEventListener('click',async()=>{
   while(data.running){
    await new Promise(resolve=>setTimeout(resolve,2000));
    data=await readScan(collection);
-   output.textContent=scanMessage(data.output||'', true);
+   if(statusEl) statusEl.textContent=scanMessage(data.output||'', true);
   }
-  output.textContent=scanMessage(data.output||'', false);
+  if(statusEl) statusEl.textContent=scanMessage(data.output||'', false);
+ }catch(err){
+  if(statusEl) statusEl.textContent=err.message;
+ }finally{
+  mediaScanPath=null;
+  clearMediaScan(button, restoreLabel);
   refresh();
- }catch(err){output.textContent=err.message;}
- finally{queueYaml.disabled=false;}
+ }
+}
+const form=document.getElementById('upload');
+if(form){
+const fileInput=form.querySelector('input[type=file]');
+const fileName=document.getElementById('file-name');
+if(fileInput) fileInput.addEventListener('change',()=>{
+ const chosen=fileInput.files[0];
+ if(fileName) fileName.textContent=chosen?chosen.name:'No file chosen';
+ uploadDerivedKey=chosen?logicalKeyFromPath(chosen.name):'';
+ if(logicalKeyField) logicalKeyField.placeholder=uploadDerivedKey||'Optional';
+ showDefaultKey(document.getElementById('logical-key-note'), uploadDerivedKey);
+ watchLogicalKey(logicalKeyField, uploadDerivedKey, document.getElementById('logical-key-replace'));
+});
+const queueYaml=document.getElementById('queue-yaml');
+if(queueYaml) queueYaml.addEventListener('click',()=>{
+ runMediaScan(form.collection.value.trim(), '', queueYaml, document.getElementById('upload-status'), 'Processing media.yaml');
 });
 form.addEventListener('submit',async e=>{
  e.preventDefault();const output=document.getElementById('upload-status');
@@ -456,6 +519,11 @@ document.querySelector('main').addEventListener('click', async (event) => {
       copy.title = 'Copy failed';
       setTimeout(restore, 1200);
     }
+    return;
+  }
+  const processButton = event.target.closest('button[data-process]');
+  if (processButton) {
+    runMediaScan(selectedCollection(), processButton.dataset.process || '', processButton, document.getElementById('files-status'), 'Processing');
     return;
   }
   const enqueueButton = event.target.closest('button[data-enqueue]');

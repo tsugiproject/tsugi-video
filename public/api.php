@@ -126,7 +126,13 @@ try {
     if ($method === 'POST' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/queue$~', $path, $matches)) {
         check_csrf();
         $slug = require_collection($matches[1]);
-        $dir = ensure_collection_dir($slug);
+        $raw = file_get_contents('php://input');
+        $data = json_decode($raw === false || trim($raw) === '' ? '{}' : $raw, true);
+        if (!is_array($data)) {
+            fail('Invalid JSON');
+        }
+        $yaml = isset($data['path']) && is_string($data['path']) ? trim($data['path']) : '';
+        $dir = $yaml === '' ? ensure_collection_dir($slug) : inbox_scan_dir($slug, $yaml);
         json_out(inbox_scan_start($slug, $dir));
     }
 
@@ -367,6 +373,29 @@ function inbox_scan_status(string $slug): array
         'running' => inbox_scan_running($slug),
         'output' => inbox_scan_output($slug),
     ];
+}
+
+// path is a media.yaml inside the collection. The scan folder is the one that holds it.
+function inbox_scan_dir(string $slug, string $relativeFile): string
+{
+    $root = ensure_collection_dir($slug);
+    $relative = collections_relative($relativeFile);
+    if (basename($relative) !== 'media.yaml') {
+        throw new InvalidArgumentException('Process a media.yaml file');
+    }
+    $file = $root . '/' . $relative;
+    if (is_link($file) || !is_file($file)) {
+        throw new InvalidArgumentException('That file is not in the collection');
+    }
+    $real = realpath($file);
+    if ($real === false || !str_starts_with($real, $root . '/')) {
+        throw new InvalidArgumentException('That file is not in the collection');
+    }
+    $dir = dirname($real);
+    if ($dir !== $root && !str_starts_with($dir, $root . '/')) {
+        throw new RuntimeException('Refusing to scan outside the collection');
+    }
+    return $dir;
 }
 
 function inbox_scan_start(string $slug, string $dir): array
