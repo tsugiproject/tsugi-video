@@ -24,7 +24,7 @@
 .playlist-page a{color:#8ec8f0}
 @media(max-width:960px){.playlist-layout{grid-template-columns:1fr;padding:0 0 24px}.playlist-frame,.playlist-panel{border-radius:0}.playlist-panel{max-height:none;border-left:0;border-right:0}.playlist-now{padding:0 12px}}
 #yaml-mode,#file-mode,#pick-collection,#upload-status,#bulk-mode,#files-mode{width:100%}
-#bulk-mode[hidden],#files-mode[hidden],.tabpanel[hidden]{display:none}
+#bulk-mode[hidden],#files-mode[hidden],#new-folder[hidden],.tabpanel[hidden]{display:none}
 #uppy{margin-top:8px}
 #bulk-clear{margin-top:8px}
 #bulk-clear[hidden]{display:none}
@@ -39,6 +39,13 @@
 .tabpanel{padding:20px 24px 24px}
 .tabpanel .stats{margin:0 0 16px}
 #jobs-note{margin-top:0}
+.files-bar{display:flex;align-items:center;gap:12px;flex-wrap:nowrap;margin:0 0 16px;overflow-x:auto}
+.files-bar button:disabled{opacity:.55;cursor:default}
+.files-bar .crumb{flex:0 0 auto;margin:0;flex-wrap:nowrap}
+.files-bar form{display:flex;align-items:center;gap:8px;flex:0 0 auto;width:auto;flex-wrap:nowrap}
+.files-bar .browse,.files-bar button{padding:8px 12px;white-space:nowrap}
+.files-bar input{width:11rem;padding:8px 10px}
+#files-bar[hidden]{display:none}
 .crumb{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 12px}
 .crumb .sep{color:#637184}
 button.crumb-link,button.folder{background:transparent;color:#125b8f;border:0;border-radius:0;padding:0;font:inherit;text-align:left}

@@ -94,13 +94,13 @@ function showCensus(data){
 }
 function showMode(catalog){
  const yaml=document.getElementById('yaml-mode');
- const file=document.getElementById('file-mode');
  const pick=document.getElementById('pick-collection');
- if(!yaml||!file||!pick) return;
+ const elsewhere=document.getElementById('upload-elsewhere');
+ if(!yaml||!pick) return;
  const chosen=!!(collectionField&&collectionField.value.trim());
  yaml.hidden=!chosen||!catalog;
- file.hidden=!chosen||catalog;
  pick.hidden=chosen;
+ if(elsewhere) elsewhere.hidden=!chosen||window.VIDEO_TUS===true;
 }
 function sizeLabel(bytes){
  const n=Number(bytes)||0;
@@ -186,6 +186,10 @@ function showStored(folder, chosen){
  const empty=document.getElementById('files-empty');
  const table=document.getElementById('files-table');
  if(pick) pick.hidden=chosen;
+ const tools=document.getElementById('files-bar');
+ if(tools) tools.hidden=!chosen;
+ window.VIDEO_FOLDER=chosen?path:'';
+ document.dispatchEvent(new CustomEvent('folder-shown'));
  showCrumb(path, chosen);
  if(empty){
   empty.hidden=!chosen||entries.length>0;
@@ -298,6 +302,7 @@ async function refreshIncoming(){
    browseCollection=collection;
    browsePath=savedFolder(collection);
   }
+  window.VIDEO_FOLDER=browsePath;
   const query=browsePath?'?path='+encodeURIComponent(browsePath):'';
   const r=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/files'+query),{cache:'no-store'});
   if(ticket!==browseTicket) return;
@@ -458,7 +463,8 @@ if(queueYaml) queueYaml.addEventListener('click',()=>{
 form.addEventListener('submit',async e=>{
  e.preventDefault();const output=document.getElementById('upload-status');
  if(e.submitter&&e.submitter.closest('#bulk-mode'))return;
- if(!fileInput||document.getElementById('file-mode').hidden){return;}
+ const fileMode=document.getElementById('file-mode');
+ if(!fileInput||!fileMode||fileMode.hidden){return;}
  if(!fileInput.files.length){output.textContent='Choose a file to upload.';return;}
  if(!form.collection.value.trim()){output.textContent='Choose a collection.';return;}
  output.textContent='Uploading…';
@@ -495,6 +501,73 @@ if(collectionField){
  });
  syncCollectionUrl();
 }
+const storeFile=document.getElementById('store-file');
+if(storeFile){
+ const input=storeFile.querySelector('input[type=file]');
+ const upload=storeFile.querySelector('button[type=submit]');
+ if(input&&upload) input.addEventListener('change',()=>{ upload.disabled=!input.files.length; });
+ storeFile.addEventListener('submit', async (event)=>{
+  event.preventDefault();
+  const collection=selectedCollection();
+  const status=document.getElementById('files-status');
+  if(!collection){ if(status) status.textContent='Choose a collection.'; return; }
+  if(!input||!input.files.length){ if(status) status.textContent='Select a file.'; return; }
+  const open=String(window.VIDEO_FOLDER||'').replace(/^\/+|\/+$/g,'');
+  const body=new FormData();
+  body.append('file', input.files[0]);
+  if(open) body.append('path', open);
+  const restore=upload?upload.textContent:'Upload file';
+  if(upload){ upload.disabled=true; upload.textContent='Uploading…'; }
+  try{
+   const r=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/files'),{method:'POST',body});
+   const text=await r.text();
+   let data={};
+   try{data=JSON.parse(text);}catch{throw new Error((text||'Upload failed').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,240));}
+   if(!r.ok) throw new Error(data.error||'Upload failed');
+   input.value='';
+   if(status) status.textContent='Stored '+(data.path||'file')+'.';
+   refresh();
+  }catch(err){
+   if(status) status.textContent=err.message;
+  }finally{
+   if(upload){ upload.disabled=!input.files.length; upload.textContent=restore; }
+  }
+ });
+}
+const newFolder=document.getElementById('new-folder');
+if(newFolder) newFolder.addEventListener('submit', async (event)=>{
+ event.preventDefault();
+ const collection=selectedCollection();
+ const status=document.getElementById('files-status');
+ const name=newFolder.name.value.trim();
+ if(!collection){ if(status) status.textContent='Choose a collection.'; return; }
+ if(!name || name.includes('/') || name.includes('\\') || name==='.' || name==='..' || name.startsWith('.')){
+  if(status) status.textContent='Type a folder name.';
+  return;
+ }
+ const open=String(window.VIDEO_FOLDER||'').replace(/^\/+|\/+$/g,'');
+ const path=open?open+'/'+name:name;
+ const button=newFolder.querySelector('button[type=submit]');
+ if(button) button.disabled=true;
+ try{
+  const r=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/folders'),{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({path}),
+  });
+  const text=await r.text();
+  let data={};
+  try{data=JSON.parse(text);}catch{throw new Error((text||'Could not create the folder').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,240));}
+  if(!r.ok) throw new Error(data.error||'Could not create the folder');
+  newFolder.name.value='';
+  if(status) status.textContent='Created '+(data.path||path)+'.';
+  refresh();
+ }catch(err){
+  if(status) status.textContent=err.message;
+ }finally{
+  if(button) button.disabled=false;
+ }
+});
 document.querySelector('main').addEventListener('click', async (event) => {
   const copy = event.target.closest('button[data-copy]');
   if (copy) {

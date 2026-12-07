@@ -1,6 +1,6 @@
 # Folder uploads
 
-The dashboard can take a folder from the browser and store it in the collection that is already selected. That folder is `{storage}/collections/{collection}/`. There is no separate inbox directory. The name of the folder you drop is not stored. The folders inside it are. A file at a path that is already there is replaced only after the new upload finishes. Files that are in the collection but not in this drop are left alone.
+The Bulk Upload tab can take a folder from the browser and store it in the collection that is already selected. That folder is `{storage}/collections/{collection}/`. There is no separate inbox directory. The name of the folder you drop is not stored. The folders inside it are. A file at a path that is already there is replaced only after the new upload finishes. Files that are in the collection but not in this drop are left alone.
 
 Nothing is encoded by the upload. Process media.yaml hashes each video and leaves a video that already has a job alone. Uploading the same video again is fine. Encoding it again is not.
 
@@ -8,7 +8,7 @@ Partial uploads live in `{storage}/tus-staging`, next to `collections` and not i
 
 The browser talks to Apache. Apache proxies to tusd on `127.0.0.1`. The browser never opens the tusd port. tusd does not encode, transcribe, or write the queue.
 
-`tus.enabled` defaults to off. With it off, or with tusd stopped, the rest of the app behaves as before. The one-file form still uses PHP's upload limits.
+`tus.enabled` defaults to off. The Bulk Upload tab shows the folder drop only while tusd is accepting connections on `tus.listen`. With tus off, or with tusd stopped, that drop is not shown. The Files tab has its own one-file upload into the folder that is open. That upload does not use tusd and does not queue the file. Create folder there does not use tusd either.
 
 ## What can be stored
 

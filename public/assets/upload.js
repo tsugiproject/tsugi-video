@@ -214,7 +214,7 @@ async function mount(slug) {
     if (!stored && !failed) return;
     let message = stored === 1 ? 'Stored 1 file.' : 'Stored ' + stored + ' files.';
     if (failed) message += ' ' + failed + ' failed.';
-    message += ' Process media.yaml encodes videos that do not already have a job.';
+    message += ' Process media.yaml encodes videos that have not yet been encoded.';
     say(message);
     document.dispatchEvent(new Event('collection-changed'));
   });
@@ -247,7 +247,4 @@ async function sync() {
 }
 
 if (field) field.addEventListener('change', () => { sync(); });
-document.addEventListener('tab-shown', (event) => {
-  if (event.detail === 'upload') sync();
-});
 sync();

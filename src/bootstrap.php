@@ -3139,6 +3139,42 @@ function send_collection_file(string $slug, string $relative, bool $download): n
     exit;
 }
 
+// Make one folder inside the collection. The parent has to already be there.
+function create_collection_folder(string $slug, string $relative): string
+{
+    $slug = require_collection($slug);
+    $relative = collections_relative($relative);
+    require_media_mount();
+    $base = ensure_collection_dir($slug);
+    foreach (explode('/', $relative) as $part) {
+        if (str_starts_with($part, '.')) {
+            throw new InvalidArgumentException('Invalid folder name');
+        }
+    }
+    $dest = $base . '/' . $relative;
+    if (is_link($dest)) {
+        throw new InvalidArgumentException('Invalid folder name');
+    }
+    if (is_file($dest)) {
+        throw new InvalidArgumentException('That name is already a file');
+    }
+    if (is_dir($dest)) {
+        throw new ConflictException('That folder already exists');
+    }
+    $parent = dirname($dest);
+    if (is_link($parent) || !is_dir($parent)) {
+        throw new InvalidArgumentException('Open a folder that is still in the collection');
+    }
+    $parentReal = realpath($parent);
+    if ($parentReal === false || ($parentReal !== $base && !str_starts_with($parentReal, $base . '/'))) {
+        throw new RuntimeException('Refusing to create a folder outside the collection');
+    }
+    if (!mkdir($parentReal . '/' . basename($relative), 0770)) {
+        throw new RuntimeException('Could not create the folder');
+    }
+    return $relative;
+}
+
 // Remove a folder and everything inside it. A published video stays.
 // A queued or processing job anywhere inside the folder blocks the delete.
 function delete_collection_folder(string $slug, string $relative): string

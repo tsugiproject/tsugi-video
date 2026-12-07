@@ -4,7 +4,7 @@ Process media.yaml reads this file. Uploading a folder only stores it. The scan 
 
 Put `media.yaml` next to the videos it names. A `media.yaml` one folder down is its own course. The scanner does not look deeper than that.
 
-`samples/course` is a folder you can drop on the Upload page. It has two short videos. One has a prepared caption. The other does not. Vocabulary and replacement rules stay in `whisper/`. The entries leave `collection` blank, so they use the collection you uploaded into. Scanning that folder on disk before the upload does not queue them, because a key still needs a collection.
+`samples/course` is a folder you can drop on the Bulk Upload tab. It has two short videos. One has a prepared caption. The other does not. Vocabulary and replacement rules stay in `whisper/`. The entries leave `collection` blank, so they use the collection you uploaded into. Scanning that folder on disk before the upload does not queue them, because a key still needs a collection.
 
 ```
 media.yaml

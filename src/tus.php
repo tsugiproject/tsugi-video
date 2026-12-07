@@ -49,6 +49,34 @@ function tus_enabled(): bool
     return tus_settings()['enabled'] === true;
 }
 
+// True when tus is turned on and something is accepting connections on tus.listen.
+function tus_running(): bool
+{
+    static $running = null;
+    if ($running !== null) {
+        return $running;
+    }
+    $running = false;
+    if (!tus_enabled()) {
+        return false;
+    }
+    try {
+        $listen = tus_listen();
+    } catch (Throwable) {
+        return false;
+    }
+    $errno = 0;
+    $errstr = '';
+    $host = trim($listen['host'], '[]');
+    $socket = @fsockopen($host, (int) $listen['port'], $errno, $errstr, 0.2);
+    if (!is_resource($socket)) {
+        return false;
+    }
+    fclose($socket);
+    $running = true;
+    return true;
+}
+
 function tus_max_bytes(): int
 {
     $max = tus_settings()['max_bytes'];

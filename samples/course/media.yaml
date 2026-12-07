@@ -1,4 +1,4 @@
-# Drop this folder on Upload, then Process media.yaml.
+# Drop this folder on Bulk Upload, then Process media.yaml.
 # collection is omitted so the selected collection is used.
 course_hint: Sample course, Tsugi Video
 whisper_vocabulary: sample-whisper-vocabulary.txt

@@ -66,6 +66,11 @@ if (tus_enabled()) {
     if (!$ready) {
         $errors++;
     }
+    $listening = tus_running();
+    echo ($listening ? 'OK' : 'WARN') . " tusd listening\n";
+    if (!$listening) {
+        $errors++;
+    }
     try {
         echo 'tus staging: ' . tus_staging_dir() . "\n";
         echo 'tus url path: ' . tus_public_base_path() . "\n";

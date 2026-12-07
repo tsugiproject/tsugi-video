@@ -19,7 +19,7 @@ Sign-in is Google when `google_client_id` is set. Each login stores the account.
 
 The dashboard starts with the collection. A collection that contains `media.yaml` is driven by that file: the page shows a name-and-length census and a Process button. Process scans that folder in the background and the page polls until it finishes. A yaml entry that names a different collection is skipped. A collection with no `media.yaml` has one form. Choose a video and an optional title. Leave the logical key blank and a logical key already written in `media.yaml` for that file is used. Otherwise the key is the file path without its suffix, with every other non-letter and non-number turned into an underscore. The upload stores the file in the collection and queues it.
 
-The jobs table follows the selected collection, including for a superuser. No selection means an empty list. Opening the dashboard lands on Library. Library, Upload, Files, Jobs, and People are separate pages that share the tab strip. Each request builds only that page. The library lists the selected collection, and opening a video keeps the collection on the way back. An owner sees their own collections. A superuser can see all of them.
+The jobs table follows the selected collection, including for a superuser. No selection means an empty list. Opening the dashboard lands on Library. Library, Files, Bulk Upload, Jobs, and People are separate pages that share the tab strip. Each request builds only that page. The library lists the selected collection, and opening a video keeps the collection on the way back. An owner sees their own collections. A superuser can see all of them.
 
 The browser calls `/api/` with the session cookie, and those calls stay inside the collections that account owns. `api_token` and the admin Basic password are one operator. That caller can name any approved collection. Do not give the token to a tenant.
 
@@ -46,7 +46,7 @@ Watch, embed, a collection playlist, a JSON Catalog, HLS, and caption files need
 
 ### PHP upload limits
 
-Adjust `upload_max_filesize`, `post_max_size`, `max_execution_time`, `max_input_time`, and potentially Apache `LimitRequestBody` for the one-file form. A video already in a collection folder can be queued without uploading it again.
+Adjust `upload_max_filesize`, `post_max_size`, `max_execution_time`, `max_input_time`, and potentially Apache `LimitRequestBody` for API uploads that go through PHP. A video already in a collection folder can be queued without uploading it again.
 
 Folder upload uses tus and does not go through those PHP limits. It stores files in the collection and does not encode them. `tus.enabled` turns it on. See `docs/browser-uploads.md`.
 

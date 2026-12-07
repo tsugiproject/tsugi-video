@@ -42,7 +42,7 @@ function dashboard_begin(string $tab): array
     $choices = dashboard_collection_choices();
     $collection = dashboard_selected_collection($choices);
     $titles = [
-        'upload' => 'Upload',
+        'upload' => 'Bulk Upload',
         'files' => 'Files',
         'jobs' => 'Jobs',
         'library' => 'Library',
@@ -51,8 +51,8 @@ function dashboard_begin(string $tab): array
     $title = $titles[$tab] ?? 'Dashboard';
     $tabs = [
         'library' => 'Library',
-        'upload' => 'Upload',
         'files' => 'Files',
+        'upload' => 'Bulk Upload',
         'jobs' => 'Jobs',
     ];
     if (actor_is_super()) {
@@ -66,7 +66,7 @@ function dashboard_begin(string $tab): array
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Video Server · <?= e($title) ?></title>
     <link rel="stylesheet" href="<?= e(url_path('/assets/style.css')) ?>?v=<?= (int) filemtime(__DIR__ . '/../public/assets/style.css') ?>">
-    <?php if ($tab === 'upload' && tus_enabled()): ?>
+    <?php if ($tab === 'upload' && tus_running()): ?>
         <link rel="stylesheet" href="<?= e(url_path('/assets/uppy.min.css')) ?>?v=<?= (int) filemtime(__DIR__ . '/../public/assets/uppy.min.css') ?>">
     <?php endif; ?>
 </head>
@@ -109,13 +109,13 @@ function dashboard_end(string $tab): void
         </div>
     </section>
 </main>
-<script>window.VIDEO_BASE=<?= json_encode(base_path(), JSON_UNESCAPED_SLASHES) ?>;</script>
+<script>window.VIDEO_BASE=<?= json_encode(base_path(), JSON_UNESCAPED_SLASHES) ?>;window.VIDEO_TUS=<?= ($tab === 'upload' && tus_running()) ? 'true' : 'false' ?>;</script>
 <script src="<?= e(url_path('/assets/common.js')) ?>?v=<?= (int) filemtime($asset . '/common.js') ?>"></script>
 <script src="<?= e(url_path('/assets/dashboard.js')) ?>?v=<?= (int) filemtime($asset . '/dashboard.js') ?>"></script>
     <?php if ($tab === 'library'): ?>
 <script src="<?= e(url_path('/assets/library.js')) ?>?v=<?= (int) filemtime($asset . '/library.js') ?>"></script>
     <?php endif; ?>
-    <?php if ($tab === 'upload' && tus_enabled()): ?>
+    <?php if ($tab === 'upload' && tus_running()): ?>
 <script type="module" src="<?= e(url_path('/assets/upload.js')) ?>?v=<?= (int) filemtime($asset . '/upload.js') ?>"></script>
     <?php endif; ?>
 </body>

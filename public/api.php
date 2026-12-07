@@ -77,7 +77,7 @@ try {
         json_out(['deleted' => $deleted]);
     }
 
-    // Store a video in the collection and leave it there. It shows up as a new
+    // Store a file in the open folder and leave it there. A video shows up as a new
     // file until someone enqueues it.
     if ($method === 'POST' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/files$~', $path, $matches)) {
         check_csrf();
@@ -92,11 +92,32 @@ try {
             fail('Upload not valid');
         }
         $slug = require_collection($matches[1]);
-        $name = basename((string) $file['name']);
-        $relative = collections_relative($name);
+        $name = basename(str_replace('\\', '/', (string) $file['name']));
+        if ($name === '' || str_starts_with($name, '.') || str_contains($name, "\0")) {
+            fail('Invalid file name');
+        }
+        $folder = trim(str_replace('\\', '/', (string) ($_POST['path'] ?? '')), '/');
+        $relative = collections_relative($folder === '' ? $name : $folder . '/' . $name);
         $extension = strtolower(pathinfo($relative, PATHINFO_EXTENSION));
-        if (!in_array($extension, video_extensions(), true)) {
-            fail('Upload a video file');
+        if (!in_array($extension, tus_extensions(), true)) {
+            fail('Upload a video, media.yaml, a text sidecar, or a caption file');
+        }
+        $base = ensure_collection_dir($slug);
+        $parent = dirname($base . '/' . $relative);
+        if (is_link($parent) || !is_dir($parent)) {
+            fail('Open a folder that is still in the collection');
+        }
+        $target = realpath($base . '/' . $relative);
+        if ($target !== false) {
+            foreach (collection_handled_paths($base) as $used => $info) {
+                if (empty($info['busy'])) {
+                    continue;
+                }
+                $busyReal = realpath((string) $used);
+                if ((string) $used === $target || $busyReal === $target) {
+                    fail('A job is using this file', 409);
+                }
+            }
         }
         $stored = place_collection_file($file['tmp_name'], $slug . '/' . $relative);
         json_out([
@@ -104,6 +125,16 @@ try {
             'name' => $name,
             'bytes' => (int) (filesize($stored) ?: 0),
         ], 201);
+    }
+
+    // Add a folder under the collection. path is the new folder, relative to the collection.
+    if ($method === 'POST' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/folders$~', $path, $matches)) {
+        check_csrf();
+        $data = json_decode(file_get_contents('php://input'), true);
+        if (!is_array($data)) {
+            fail('Invalid JSON');
+        }
+        json_out(['path' => create_collection_folder($matches[1], (string) ($data['path'] ?? ''))], 201);
     }
 
     // A short-lived token for the collection the signed-in person already picked.
