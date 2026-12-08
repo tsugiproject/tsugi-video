@@ -337,11 +337,9 @@ try {
         if ($prepared !== null) {
             update_job($id, 'processing', 'whisper', 83);
             $shown = $prepared;
-            if ($slug !== null) {
-                $collectionRoot = realpath(collections_root() . '/' . $slug);
-                if ($collectionRoot !== false && str_starts_with($prepared, $collectionRoot . '/')) {
-                    $shown = substr($prepared, strlen($collectionRoot) + 1);
-                }
+            $collectionRoot = realpath(collections_root() . '/' . $slug);
+            if ($collectionRoot !== false && str_starts_with($prepared, $collectionRoot . '/')) {
+                $shown = substr($prepared, strlen($collectionRoot) + 1);
             }
             logmsg('Using prepared captions ' . $shown);
             $raw = file_get_contents($prepared);
