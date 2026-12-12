@@ -48,6 +48,22 @@ try {
         json_out(['collections' => search_collections((string) $_GET['q'])]);
     }
 
+    // Hashes for the small files a folder drop is about to skip on name and length.
+    if ($method === 'POST' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/hashes$~', $path, $matches)) {
+        check_csrf();
+        $data = json_decode(file_get_contents('php://input'), true);
+        if (!is_array($data) || !isset($data['paths']) || !is_array($data['paths'])) {
+            fail('Invalid JSON');
+        }
+        $requested = [];
+        foreach ($data['paths'] as $item) {
+            if (is_string($item)) {
+                $requested[] = $item;
+            }
+        }
+        json_out(['files' => collection_file_hashes($matches[1], $requested)]);
+    }
+
     if ($method === 'GET' && preg_match('~^/collections/([A-Za-z0-9][A-Za-z0-9._-]*)/files$~', $path, $matches)) {
         $catalog = collection_has_catalog($matches[1]);
         json_out([

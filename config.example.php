@@ -30,10 +30,13 @@ return [
         'password' => 'CHANGE_ME',
     ],
     'paths' => [
-        // Collection files, encode work, and published HLS. USB volume on macOS.
-        // A collection's files live at {storage}/collections/{collection}/. The worker
-        // reads those files in place. Published HLS stays in {storage}/media.
+        // Encode work and published HLS. USB volume on macOS, or one mount in Docker.
+        // work/ is renamed onto media/ when a video is published, so those two
+        // directories stay on this filesystem. Collection files default to
+        // {storage}/collections. Set collections to put uploads on another disk.
+        // The worker reads those files in place.
         'storage' => '/efs/video-server',
+        'collections' => '',
         'required_mount' => '/efs', // use '/Volumes/VideoDrive' on Mac, or null for local-only testing
         'ffmpeg' => 'ffmpeg',
         'ffprobe' => 'ffprobe',
@@ -58,7 +61,7 @@ return [
         'enabled' => false,
         'listen' => '127.0.0.1:1080', // tusd binds here; the browser talks to Apache
         'binary' => '', // empty uses var/tusd/tusd from bin/install-tusd.sh, then PATH
-        'staging' => '', // empty uses {storage}/tus-staging
+        'staging' => '', // empty uses {storage}/tus-staging. Same mount as collections.
         'chunk_bytes' => 32 * 1024 * 1024,
         'concurrent' => 3,
         'max_bytes' => 0, // 0 uses uploads.max_bytes

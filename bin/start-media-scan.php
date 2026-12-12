@@ -42,10 +42,11 @@ collections/{collection}/{relative path} and encoded from there.
   --limit N      Queue at most N new videos (0 means no limit)
   --collection=NAME
                  Only place keys in this collection. --collection NAME is the
-                 same. Entries that name another collection are skipped. The
-                 dashboard passes this. A hand-run scan does not, and may place
-                 keys where the yaml says. A collection at the top of media.yaml
-                 is used when an entry does not name one.
+                 same. A named collection that is not this one stops the scan
+                 before any video is queued. The dashboard passes this. A
+                 hand-run scan does not, and may place keys where the yaml says.
+                 A collection at the top of media.yaml is used when an entry
+                 does not name one.
 
 TXT;
 }
@@ -183,15 +184,58 @@ function prepare_database_dir(): void
     }
 }
 
+// True when another start-media-scan.php process is alive. A worker and ffmpeg
+// do not count. They can inherit the lock file from the scan that started them.
+function another_media_scan_running(): bool
+{
+    $listed = shell_exec('ps ax -o pid=,command=');
+    if (!is_string($listed)) {
+        return false;
+    }
+    $me = (int) getmypid();
+    foreach (explode("\n", $listed) as $line) {
+        $line = trim($line);
+        if ($line === '' || !str_contains($line, 'start-media-scan.php')) {
+            continue;
+        }
+        $pid = (int) $line;
+        if ($pid > 0 && $pid !== $me) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** @return resource */
 function hold_inbox_lock()
 {
+    if (another_media_scan_running()) {
+        throw new RuntimeException('Another media scan is already running.');
+    }
     $handle = fopen(dirname(pathof('lock_file')) . '/inbox.lock', 'c');
-    if (!$handle || !flock($handle, LOCK_EX | LOCK_NB)) {
-        fwrite(STDERR, "Another media scan is already running.\n");
-        exit(0);
+    if ($handle === false) {
+        throw new RuntimeException('Could not lock the media scan');
+    }
+    // The encoder from an earlier scan can still hold this file. That is not
+    // another scan, so continue without the lock instead of stopping.
+    if (!flock($handle, LOCK_EX | LOCK_NB)) {
+        fclose($handle);
+        $unused = fopen('php://memory', 'r');
+        if ($unused === false) {
+            throw new RuntimeException('Could not lock the media scan');
+        }
+        return $unused;
     }
     return $handle;
+}
+
+function release_inbox_lock(mixed $handle): void
+{
+    if (!is_resource($handle)) {
+        return;
+    }
+    @flock($handle, LOCK_UN);
+    fclose($handle);
 }
 
 function find_inbox_catalogs(string $inbox): array
@@ -343,6 +387,49 @@ function resolve_inbox_video(string $inbox, string $courseDir, string $relative)
     return inbox_file_inside($inbox, $courseDir . '/' . $relative, false);
 }
 
+// A name that is not the collection being processed stops the scan. Blank still
+// means the folder the file already sits in. No queue report is printed.
+function refuse_mismatched_collection(string $catalog, ?string $onlyCollection): void
+{
+    if ($onlyCollection === null) {
+        return;
+    }
+    $text = file_get_contents($catalog);
+    if (!is_string($text)) {
+        throw new InvalidArgumentException('Could not read ' . $catalog);
+    }
+    try {
+        $doc = parse_media_yaml($text);
+    } catch (InvalidArgumentException $error) {
+        throw new InvalidArgumentException($catalog . ': ' . $error->getMessage(), 0, $error);
+    }
+    if (!isset($doc['entries']) || !is_array($doc['entries'])) {
+        return;
+    }
+    $docCollection = scalar_text($doc['collection'] ?? '');
+    foreach ($doc['entries'] as $entry) {
+        if (!is_array($entry)) {
+            continue;
+        }
+        $collection = scalar_text($entry['collection'] ?? '');
+        if ($collection === '') {
+            $collection = $docCollection;
+        }
+        if ($collection === '') {
+            continue;
+        }
+        try {
+            placement_token($collection);
+            $known = collection_by_slug($collection);
+        } catch (InvalidArgumentException) {
+            throw new InvalidArgumentException('Collection does not match');
+        }
+        if (!$known || strcasecmp((string) $known['slug'], $onlyCollection) !== 0) {
+            throw new InvalidArgumentException('Collection does not match');
+        }
+    }
+}
+
 /**
  * @param array{queued:int,queued_status:int,processing:int,completed:int,failed:int,missing:int,mismatch:int,unsafe:int,skipped:int} $totals
  */
@@ -435,6 +522,22 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
             $totals['skipped']++;
             continue;
         }
+        $collection = scalar_text($entry['collection'] ?? '');
+        if ($collection === '') {
+            $collection = $docCollection;
+        }
+        if ($collection !== '') {
+            try {
+                placement_token($collection);
+                $known = collection_by_slug($collection);
+            } catch (InvalidArgumentException) {
+                throw new InvalidArgumentException('Collection does not match');
+            }
+            if (!$known || ($onlyCollection !== null && strcasecmp((string) $known['slug'], $onlyCollection) !== 0)) {
+                throw new InvalidArgumentException('Collection does not match');
+            }
+            $collection = (string) $known['slug'];
+        }
         if ($limit > 0 && $totals['queued'] >= $limit) {
             return true;
         }
@@ -480,27 +583,6 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
             out('      tags ' . implode(', ', $tagList));
         }
         $key = scalar_text($entry['logical_key'] ?? '');
-        $collection = scalar_text($entry['collection'] ?? '');
-        if ($collection === '') {
-            $collection = $docCollection;
-        }
-        // A name that is not a slug is dropped. The stored spelling is used so a
-        // caption lands in the same directory as the video.
-        if ($collection !== '') {
-            try {
-                placement_token($collection);
-                $known = collection_by_slug($collection);
-                if ($known) {
-                    $collection = (string) $known['slug'];
-                } else {
-                    out('WARN  ' . $relative . ' collection skipped: unknown collection');
-                    $collection = '';
-                }
-            } catch (InvalidArgumentException $error) {
-                out('WARN  ' . $relative . ' collection skipped: ' . $error->getMessage());
-                $collection = '';
-            }
-        }
         // A key in media.yaml wins. A blank key uses the path under the collection,
         // so week1/intro.mp4 becomes week1_intro. The yaml-relative name is only
         // used when the file is still outside the collection and will be copied in.
@@ -529,9 +611,7 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
             }
         }
         if ($onlyCollection !== null && $collection !== '' && strcasecmp($collection, $onlyCollection) !== 0) {
-            out('skip  other collection  ' . $relative);
-            $totals['skipped']++;
-            continue;
+            throw new InvalidArgumentException('Collection does not match');
         }
         $caption = find_prepared_caption($path, $courseDir);
         $captionName = prepared_caption_name($relative);
@@ -654,6 +734,9 @@ try {
     if ($catalogs === []) {
         throw new InvalidArgumentException('No media.yaml in ' . $inbox . ' or its first-level folders');
     }
+    foreach ($catalogs as $catalog) {
+        refuse_mismatched_collection($catalog, $parsed['collection']);
+    }
 
     out('folder: ' . $inbox);
     if ($dry) {
@@ -703,6 +786,11 @@ try {
     $exit = 1;
 }
 
+// Close the lock before the worker starts. exec() would otherwise leave the
+// worker and ffmpeg holding it, and the next scan would refuse to run.
+release_inbox_lock($inboxLock);
+$inboxLock = null;
+
 if (!$dry && $queuedNow > 0) {
     if (start_worker()) {
         out('Started one worker. Cron keeps going until the queue is empty.');
@@ -710,8 +798,5 @@ if (!$dry && $queuedNow > 0) {
         out('Queued. Cron starts the worker. A worker started here would be killed with Apache.');
     }
 }
-
-// $inboxLock stays in scope so the flock is held until this process exits.
-unset($inboxLock);
 
 exit($exit);

@@ -518,6 +518,7 @@ if(storeFile){
   if(open) body.append('path', open);
   const restore=upload?upload.textContent:'Upload file';
   if(upload){ upload.disabled=true; upload.textContent='Uploading…'; }
+  if(status && status.textContent==='Collection does not match') status.textContent='';
   try{
    const r=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/files'),{method:'POST',body});
    const text=await r.text();

@@ -211,6 +211,53 @@ function require_media_mount(): void
     if ($storage === false || !$insideMount) {
         throw new RuntimeException('Storage directory must be inside required mount: ' . $required);
     }
+
+    // Uploads may live on another disk. That disk has to be a real mount too,
+    // or a missing volume is created on the boot disk and then filled.
+    $collections = pathof('collections');
+    if ($collections !== '') {
+        require_mounted_tree($collections, 'Collection directory');
+    }
+    $staging = tus_settings()['staging'];
+    if ($staging !== '') {
+        require_mounted_tree($staging, 'Upload staging');
+    }
+}
+
+// Refuse a path that sits on the root disk. A subdirectory of a mount is fine.
+// A missing leaf is fine when a parent is already a mount.
+function require_mounted_tree(string $path, string $label): void
+{
+    $path = rtrim($path, '/');
+    if ($path === '') {
+        throw new RuntimeException($label . ' is missing');
+    }
+    $probe = $path;
+    while (!file_exists($probe)) {
+        $parent = dirname($probe);
+        if ($parent === $probe) {
+            throw new RuntimeException($label . ' is missing: ' . $path);
+        }
+        $probe = $parent;
+    }
+    $real = realpath($probe);
+    if ($real === false || !is_dir($real)) {
+        throw new RuntimeException($label . ' is missing: ' . $path);
+    }
+    $stat = stat($real);
+    if (!$stat) {
+        throw new RuntimeException($label . ' is missing: ' . $path);
+    }
+    $current = $real;
+    while (dirname($current) !== $current) {
+        $parent = dirname($current);
+        $parentStat = stat($parent);
+        if ($parentStat && $parentStat['dev'] !== $stat['dev']) {
+            return;
+        }
+        $current = $parent;
+    }
+    throw new RuntimeException($label . ' is not mounted: ' . $path);
 }
 
 function mysql_config(): array
@@ -1136,8 +1183,13 @@ function collection_is_visible(string $slug): bool
 }
 
 // Pre-encoded tenant trees. The worker reads these files. Published HLS is elsewhere.
+// paths.collections puts this tree on another disk. Empty keeps it under storage.
 function collections_root(): string
 {
+    $override = pathof('collections');
+    if ($override !== '') {
+        return rtrim($override, '/');
+    }
     return rtrim(pathof('storage'), '/') . '/collections';
 }
 
@@ -1531,11 +1583,23 @@ function worker_in_apache_cgroup(): bool
     return is_string($text) && str_contains($text, 'apache2.service');
 }
 
-// Start one worker and return. False when this process is inside Apache, so cron
-// starts the encoder instead. If a worker holds the lock, the new process exits.
+// The Docker web container sets this. The worker container does not.
+function video_worker_is_external(): bool
+{
+    foreach ([getenv('VIDEO_WORKER_EXTERNAL'), $_SERVER['VIDEO_WORKER_EXTERNAL'] ?? null] as $flag) {
+        if ($flag === '1') {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Start one worker and return. False when this process is inside Apache, or when
+// VIDEO_WORKER_EXTERNAL=1, so cron or a separate container starts the encoder.
+// An Apache restart would kill ffmpeg. If a worker holds the lock, the new process exits.
 function start_worker(): bool
 {
-    if (worker_in_apache_cgroup()) {
+    if (worker_in_apache_cgroup() || video_worker_is_external()) {
         return false;
     }
     $php = php_cli_binary();
@@ -3077,6 +3141,57 @@ function collection_stored_files(string $slug): array
             'bytes' => (int) (filesize($real) ?: 0),
             'busy' => isset($busy[$real]),
         ];
+    }
+    return $files;
+}
+
+// Name and length still decide a larger file. At or under this size, the upload
+// check also compares SHA-256, so a same-length edit is sent.
+const COLLECTION_HASH_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * SHA-256 for the named files that are stored and within the check threshold.
+ * A missing path, a link, or a larger file is left out.
+ *
+ * @param list<string> $paths
+ * @return list<array{path:string,sha256:string}>
+ */
+function collection_file_hashes(string $slug, array $paths): array
+{
+    $slug = require_collection($slug);
+    $base = realpath(collections_root() . '/' . $slug);
+    if ($base === false || !is_dir($base)) {
+        return [];
+    }
+    $seen = [];
+    $files = [];
+    foreach ($paths as $relative) {
+        if (isset($seen[$relative])) {
+            continue;
+        }
+        $seen[$relative] = true;
+        try {
+            $stored = collections_relative($relative);
+        } catch (InvalidArgumentException) {
+            continue;
+        }
+        $path = $base . '/' . $stored;
+        if (is_link($path) || !is_file($path)) {
+            continue;
+        }
+        $real = realpath($path);
+        if ($real === false || !is_readable($real) || !str_starts_with($real, $base . '/')) {
+            continue;
+        }
+        $bytes = filesize($real);
+        if ($bytes === false || $bytes > COLLECTION_HASH_MAX_BYTES) {
+            continue;
+        }
+        $hash = hash_file('sha256', $real);
+        if (!is_string($hash) || !preg_match('/^[a-f0-9]{64}$/', $hash)) {
+            continue;
+        }
+        $files[] = ['path' => $stored, 'sha256' => $hash];
     }
     return $files;
 }

@@ -1,0 +1,8 @@
+.git
+.github
+var
+vendor
+models
+config.php
+Docker/.env
+**/.DS_Store
