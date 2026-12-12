@@ -242,6 +242,7 @@ function db(): PDO
         apply_schema($pdo);
         ensure_job_columns($pdo);
         ensure_placement_columns($pdo);
+        ensure_collection_admins($pdo);
         $schema = true;
     }
     return $pdo;
@@ -306,6 +307,13 @@ function ensure_placement_columns(PDO $pdo): void
     if ($type !== 'varchar(255)') {
         $pdo->exec('ALTER TABLE placements MODIFY logical_key VARCHAR(255) NOT NULL');
     }
+}
+
+// The owner row is created with the collection. This fills it for collections that
+// existed before more than one person could administer one.
+function ensure_collection_admins(PDO $pdo): void
+{
+    $pdo->exec('INSERT IGNORE INTO collection_admins (slug, user_id) SELECT slug, owner_id FROM collections');
 }
 
 function e(string $s): string
@@ -785,9 +793,107 @@ function collection_by_slug(string $slug): ?array
 
 function user_collections(int $userId): array
 {
-    $statement = db()->prepare('SELECT * FROM collections WHERE owner_id=? ORDER BY slug');
+    $statement = db()->prepare('SELECT c.* FROM collections c JOIN collection_admins a ON a.slug = c.slug AND a.user_id = ? ORDER BY c.slug');
     $statement->execute([$userId]);
     return $statement->fetchAll();
+}
+
+function user_administers_collection(int $userId, string $slug): bool
+{
+    $statement = db()->prepare('SELECT 1 FROM collection_admins WHERE slug=? AND user_id=?');
+    $statement->execute([$slug, $userId]);
+    return $statement->fetchColumn() !== false;
+}
+
+/**
+ * @return list<array{user_id: int|string, email: string, name: string}>
+ */
+function collection_admins(string $slug): array
+{
+    $statement = db()->prepare('SELECT a.user_id, u.email, u.name FROM collection_admins a JOIN users u ON u.id = a.user_id WHERE a.slug=? ORDER BY u.email');
+    $statement->execute([$slug]);
+    $admins = [];
+    foreach ($statement->fetchAll() as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $userId = $row['user_id'] ?? null;
+        if (!is_int($userId) && !is_string($userId)) {
+            continue;
+        }
+        $admins[] = [
+            'user_id' => $userId,
+            'email' => (string) ($row['email'] ?? ''),
+            'name' => (string) ($row['name'] ?? ''),
+        ];
+    }
+    return $admins;
+}
+
+/**
+ * @return list<array{slug: string, owner_id: int|string, created_at: string, admins: list<array{user_id: int|string, email: string, name: string}>}>
+ */
+function collections_with_admins(): array
+{
+    $collections = [];
+    foreach (db()->query('SELECT slug, owner_id, created_at FROM collections ORDER BY slug') as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $slug = (string) ($row['slug'] ?? '');
+        $ownerId = $row['owner_id'] ?? null;
+        if ($slug === '' || (!is_int($ownerId) && !is_string($ownerId))) {
+            continue;
+        }
+        $collections[$slug] = [
+            'slug' => $slug,
+            'owner_id' => $ownerId,
+            'created_at' => (string) ($row['created_at'] ?? ''),
+            'admins' => [],
+        ];
+    }
+    if ($collections === []) {
+        return [];
+    }
+    foreach (collection_admins_all() as $admin) {
+        $slug = $admin['slug'];
+        if (isset($collections[$slug])) {
+            $collections[$slug]['admins'][] = [
+                'user_id' => $admin['user_id'],
+                'email' => $admin['email'],
+                'name' => $admin['name'],
+            ];
+        }
+    }
+    return array_values($collections);
+}
+
+/**
+ * @return list<array{slug: string, user_id: int|string, email: string, name: string}>
+ */
+function collection_admins_all(): array
+{
+    $statement = db()->query('SELECT a.slug, a.user_id, u.email, u.name FROM collection_admins a JOIN users u ON u.id = a.user_id ORDER BY u.email');
+    $admins = [];
+    foreach ($statement as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $userId = $row['user_id'] ?? null;
+        if (!is_string($row['slug'] ?? null) && !is_int($row['slug'] ?? null)) {
+            continue;
+        }
+        if (!is_int($userId) && !is_string($userId)) {
+            continue;
+        }
+        $admins[] = [
+            'slug' => (string) $row['slug'],
+            'user_id' => $userId,
+            'email' => (string) ($row['email'] ?? ''),
+            'name' => (string) ($row['name'] ?? ''),
+        ];
+    }
+    return $admins;
 }
 
 function user_applications(int $userId): array
@@ -807,8 +913,8 @@ function owned_collections(): array
     return db()->query('SELECT c.slug, c.created_at, u.email FROM collections c JOIN users u ON u.id = c.owner_id ORDER BY c.slug')->fetchAll();
 }
 
-// Every signed-in person, with every collection they own and every name still waiting.
-// One person can own more than one collection.
+// Every signed-in person, with every collection they administer and every name still waiting.
+// One person can administer more than one collection.
 function people_directory(): array
 {
     $people = [];
@@ -817,8 +923,8 @@ function people_directory(): array
         $user['pending'] = [];
         $people[(int) $user['id']] = $user;
     }
-    foreach (db()->query('SELECT owner_id, slug FROM collections ORDER BY slug') as $row) {
-        $id = (int) $row['owner_id'];
+    foreach (db()->query('SELECT user_id, slug FROM collection_admins ORDER BY slug') as $row) {
+        $id = (int) $row['user_id'];
         if (isset($people[$id])) {
             $people[$id]['collections'][] = (string) $row['slug'];
         }
@@ -871,6 +977,8 @@ function decide_application(int $id, string $status): void
             try {
                 $insert = $pdo->prepare('INSERT INTO collections (slug, owner_id) VALUES (?,?)');
                 $insert->execute([$application['slug'], $application['user_id']]);
+                $admin = $pdo->prepare('INSERT INTO collection_admins (slug, user_id) VALUES (?,?)');
+                $admin->execute([$application['slug'], $application['user_id']]);
             } catch (PDOException $error) {
                 if ((string) $error->getCode() === '23000') {
                     throw new InvalidArgumentException('That collection name is taken');
@@ -890,7 +998,7 @@ function decide_application(int $id, string $status): void
     }
 }
 
-// Browser and API uploads into a collection have to name one this person owns.
+// Browser and API uploads into a collection have to name one this person administers.
 // The operator may use any approved collection.
 function require_collection(string $slug): string
 {
@@ -902,13 +1010,101 @@ function require_collection(string $slug): string
         return (string) $row['slug'];
     }
     $user = current_user();
-    if ($user === null || (int) $row['owner_id'] !== (int) $user['id']) {
+    if ($user === null || !user_administers_collection((int) $user['id'], (string) $row['slug'])) {
         throw new InvalidArgumentException('That collection is not yours');
     }
     return (string) $row['slug'];
 }
 
-// Null means every collection. A signed-in person gets the slugs they own.
+/**
+ * @return array{slug: string, owner_id: int|string}
+ */
+function assert_collection_admin_editor(string $slug): array
+{
+    $row = collection_by_slug($slug);
+    if (!$row) {
+        throw new InvalidArgumentException('Unknown collection');
+    }
+    $ownerId = $row['owner_id'] ?? null;
+    $stored = $row['slug'] ?? null;
+    if ((!is_int($ownerId) && !is_string($ownerId)) || !is_string($stored)) {
+        throw new InvalidArgumentException('Unknown collection');
+    }
+    if (actor_is_super()) {
+        return ['slug' => $stored, 'owner_id' => $ownerId];
+    }
+    $user = current_user();
+    if ($user !== null && user_administers_collection((int) $user['id'], $stored)) {
+        return ['slug' => $stored, 'owner_id' => $ownerId];
+    }
+    throw new InvalidArgumentException('That collection is not yours');
+}
+
+// The email has to belong to one account that has signed in.
+function add_collection_admin(string $slug, string $email): void
+{
+    $row = assert_collection_admin_editor($slug);
+    $email = strtolower(trim($email));
+    if ($email === '' || !str_contains($email, '@')) {
+        throw new InvalidArgumentException('Enter the email they use to sign in');
+    }
+    $statement = db()->prepare('SELECT id FROM users WHERE email=? ORDER BY id');
+    $statement->execute([$email]);
+    $ids = $statement->fetchAll(PDO::FETCH_COLUMN);
+    if ($ids === []) {
+        throw new InvalidArgumentException('That person has not signed in yet');
+    }
+    if (count($ids) > 1) {
+        throw new InvalidArgumentException('More than one account uses that email');
+    }
+    $userId = (int) $ids[0];
+    if (user_administers_collection($userId, (string) $row['slug'])) {
+        throw new InvalidArgumentException('They already administer that collection');
+    }
+    $insert = db()->prepare('INSERT INTO collection_admins (slug, user_id) VALUES (?,?)');
+    try {
+        $insert->execute([$row['slug'], $userId]);
+    } catch (PDOException $error) {
+        if ((string) $error->getCode() === '23000') {
+            throw new InvalidArgumentException('They already administer that collection');
+        }
+        throw $error;
+    }
+}
+
+// The approved owner stays. Anyone else can be removed, including by another administrator.
+function remove_collection_admin(string $slug, int $userId): void
+{
+    $row = assert_collection_admin_editor($slug);
+    if ($userId < 1) {
+        throw new InvalidArgumentException('Unknown person');
+    }
+    if ((int) $row['owner_id'] === $userId) {
+        throw new InvalidArgumentException('The owner stays on the collection');
+    }
+    if (!user_administers_collection($userId, (string) $row['slug'])) {
+        throw new InvalidArgumentException('They do not administer that collection');
+    }
+    $delete = db()->prepare('DELETE FROM collection_admins WHERE slug=? AND user_id=?');
+    $delete->execute([$row['slug'], $userId]);
+}
+
+function apply_collection_admin_action(): void
+{
+    $action = (string) ($_POST['admin_action'] ?? '');
+    $slug = (string) ($_POST['slug'] ?? '');
+    if ($action === 'add') {
+        add_collection_admin($slug, (string) ($_POST['email'] ?? ''));
+        return;
+    }
+    if ($action === 'remove') {
+        remove_collection_admin($slug, (int) ($_POST['user_id'] ?? 0));
+        return;
+    }
+    throw new InvalidArgumentException('Bad request');
+}
+
+// Null means every collection. A signed-in person gets the slugs they administer.
 function visible_collection_slugs(): ?array
 {
     if (actor_is_super()) {

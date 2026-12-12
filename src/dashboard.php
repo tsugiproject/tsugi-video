@@ -122,3 +122,36 @@ function dashboard_end(string $tab): void
 </html>
     <?php
 }
+
+/**
+ * The owner is marked and cannot be removed. Everyone else has a remove button,
+ * and a box to add someone by the email they use to sign in.
+ *
+ * @param list<array{user_id: int|string, email: string, name: string}> $admins
+ */
+function collection_admin_editor(string $slug, int $ownerId, array $admins): void
+{
+    echo '<div class="admins">';
+    foreach ($admins as $admin) {
+        $id = (int) $admin['user_id'];
+        $email = (string) $admin['email'];
+        if ($id === $ownerId) {
+            echo '<div>' . e($email) . ' <small>owner</small></div>';
+            continue;
+        }
+        echo '<form method="post">';
+        echo '<input type="hidden" name="csrf" value="' . e(form_csrf()) . '">';
+        echo '<input type="hidden" name="slug" value="' . e($slug) . '">';
+        echo '<input type="hidden" name="user_id" value="' . $id . '">';
+        echo e($email) . ' ';
+        echo '<button type="submit" class="texty" name="admin_action" value="remove">Remove</button>';
+        echo '</form>';
+    }
+    echo '<form method="post">';
+    echo '<input type="hidden" name="csrf" value="' . e(form_csrf()) . '">';
+    echo '<input type="hidden" name="slug" value="' . e($slug) . '">';
+    echo '<input type="email" name="email" required placeholder="person@school.edu" maxlength="255" autocomplete="off">';
+    echo '<button type="submit" name="admin_action" value="add">Add</button>';
+    echo '</form>';
+    echo '</div>';
+}

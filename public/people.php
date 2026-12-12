@@ -31,11 +31,27 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['decision']
             $peopleError = $failure->getMessage();
         }
     }
+} elseif (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['admin_action'])) {
+    if (!form_csrf_ok()) {
+        $peopleError = 'The form expired. Try again.';
+    } else {
+        try {
+            $held = dashboard_return_collection((string) ($_GET['collection'] ?? ''));
+            if ($held === '') {
+                $held = dashboard_selected_collection(dashboard_collection_choices());
+            }
+            apply_collection_admin_action();
+            header('Location: ' . dashboard_href('people', $held));
+            exit;
+        } catch (Throwable $failure) {
+            $peopleError = $failure->getMessage();
+        }
+    }
 }
 
 dashboard_begin('people');
 ?>
-<p class="muted">A person can own more than one collection. Approving a name creates that collection and its folder. Rejecting it leaves any collections they already have.</p>
+<p class="muted">A person can administer more than one collection, and a collection can have more than one administrator. Approving a name creates that collection and its folder. The applicant is the owner and stays. Anyone else you add has to have signed in once. Rejecting a request leaves collections they already administer.</p>
 <?php if ($peopleError !== ''): ?><p class="status-failed"><?= e($peopleError) ?></p><?php endif; ?>
 <?php $people = people_directory(); ?>
 <?php if ($people === []): ?>
@@ -64,6 +80,23 @@ dashboard_begin('people');
                             <?php endforeach; ?>
                         <?php endif; ?>
                     </td>
+                </tr>
+            <?php endforeach; ?>
+        </tbody>
+    </table>
+<?php endif; ?>
+<h2>Administrators</h2>
+<?php $managed = collections_with_admins(); ?>
+<?php if ($managed === []): ?>
+    <p class="muted">No collections yet.</p>
+<?php else: ?>
+    <table>
+        <thead><tr><th>Collection</th><th>Administrators</th></tr></thead>
+        <tbody>
+            <?php foreach ($managed as $collection): ?>
+                <tr>
+                    <td><code><?= e((string) $collection['slug']) ?></code></td>
+                    <td><?php collection_admin_editor((string) $collection['slug'], (int) $collection['owner_id'], $collection['admins']); ?></td>
                 </tr>
             <?php endforeach; ?>
         </tbody>
