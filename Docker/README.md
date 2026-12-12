@@ -1,6 +1,6 @@
 # Docker
 
-PHP, Apache, and FFmpeg in one image. A second container encodes. MySQL is included, or point the app at a database you already run. Whisper is not in the image, so captions stay off.
+PHP, Apache, FFmpeg, and Whisper in one image. A second container encodes. MySQL is included, or point the app at a database you already run. The image carries `whisper-cli` and the English `base` model, `ggml-base.en.bin`, which is the model the Ubuntu installer uses.
 
 The app needs a database and files. The files are three directories, and this setup keeps them on two mounts:
 
@@ -29,7 +29,7 @@ cp Docker/.env.example Docker/.env
 docker compose -f Docker/docker-compose.yml up --build
 ```
 
-Open <http://localhost:8080>. Sign in as `dev@localhost` with the dev password (`dev`, until you change it). That address is a superuser, so it can approve a collection. Google is off until `VIDEO_GOOGLE_CLIENT_ID` is set.
+Open <http://localhost:8080>. Sign in as `dev@example.com` with the dev password (`dev`, until you change it). That address is a superuser, so it can approve a collection. Google is off until `VIDEO_GOOGLE_CLIENT_ID` is set. The address has to be a real email shape. `dev@localhost` is rejected.
 
 Change the passwords in `Docker/.env` before anything except your own machine can open the port. The bundled defaults are there so the first start has something to log in with.
 
@@ -98,7 +98,7 @@ Set `VIDEO_TUS=1` and start again. The web container runs tusd on `127.0.0.1:108
 
 ## Captions
 
-This image has ffmpeg and ffprobe. It does not have whisper.cpp or a model. `VIDEO_CAPTIONS` defaults to `0`, so a job finishes without captions. `php bin/doctor.php` will still warn about the missing model.
+`VIDEO_CAPTIONS` defaults to `1`. A job with captions extracts audio and runs Whisper with `/var/www/video-server/models/ggml-base.en.bin`. Set `VIDEO_CAPTIONS=0` to publish without transcription. A prepared WebVTT next to the video is used as-is, and Whisper is not run for that file. `base.en` is the small English model. A larger one is a different file and more RAM, and this image does not download it.
 
 ## HTTPS
 
@@ -111,7 +111,7 @@ Apache in this container speaks HTTP. Put TLS on a proxy in front, and set `VIDE
 | `VIDEO_PORT` | `8080` | Host port |
 | `VIDEO_BASE_URL` | `http://localhost:8080` | Public origin |
 | `VIDEO_MANAGE_URL` | same as the base URL | Set this only for a second host |
-| `VIDEO_SUPER_USERS` | `dev@localhost` | Comma-separated |
+| `VIDEO_SUPER_USERS` | `dev@example.com` | Comma-separated |
 | `VIDEO_DEV_PASSWORD` | `dev` | Dev login, used while Google is unset |
 | `VIDEO_ADMIN_USER` | `admin` | Operator Basic auth |
 | `VIDEO_ADMIN_PASSWORD` | `admin` | Operator Basic auth |
@@ -121,7 +121,7 @@ Apache in this container speaks HTTP. Put TLS on a proxy in front, and set `VIDE
 | `VIDEO_MYSQL_PASSWORD` | `video` | App password |
 | `MYSQL_ROOT_PASSWORD` | `root` | Bundled server only |
 | `VIDEO_TUS` | `0` | `1` turns on folder upload |
-| `VIDEO_CAPTIONS` | `0` | Leave off until Whisper is in the image |
+| `VIDEO_CAPTIONS` | `1` | `0` skips Whisper |
 | `VIDEO_THREADS` | `2` | ffmpeg threads |
 | `VIDEO_UPLOADS` | Docker volume | Host path for the upload disk |
 | `VIDEO_PUBLISHED` | Docker volume | Host path for work and media |

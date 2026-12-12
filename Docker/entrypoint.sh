@@ -33,6 +33,8 @@ install -d -o www-data -g www-data -m 0770 \
     /data/published/work \
     /data/published/media \
     /var/www/video-server/var
+# The mount roots stay root-owned otherwise, and doctor reports storage as not writable.
+chown www-data:www-data /data/uploads /data/published /var/www/video-server/var
 
 if [[ -f /config/config.php ]]; then
     ln -sfn /config/config.php /var/www/video-server/config.php

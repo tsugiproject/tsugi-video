@@ -21,9 +21,13 @@ function env_int(string $key, int $default): int
     return $number > 0 ? $number : $default;
 }
 
-function env_flag(string $key): bool
+function env_flag(string $key, bool $default = false): bool
 {
-    return in_array(strtolower(env_string($key)), ['1', 'true', 'yes', 'on'], true);
+    $value = getenv($key);
+    if (!is_string($value) || $value === '') {
+        return $default;
+    }
+    return in_array(strtolower($value), ['1', 'true', 'yes', 'on'], true);
 }
 
 $base = rtrim(env_string('VIDEO_BASE_URL', 'http://localhost:8080'), '/');
@@ -40,7 +44,7 @@ if ($path !== '' && $path !== '/') {
 
 $manage = rtrim(env_string('VIDEO_MANAGE_URL', $base), '/');
 $superUsers = [];
-foreach (explode(',', env_string('VIDEO_SUPER_USERS', 'dev@localhost')) as $email) {
+foreach (explode(',', env_string('VIDEO_SUPER_USERS', 'dev@example.com')) as $email) {
     $email = trim($email);
     if ($email !== '') {
         $superUsers[] = $email;
@@ -84,7 +88,7 @@ $config = [
         'copy_compatible' => true,
     ],
     'captions' => [
-        'enabled' => env_flag('VIDEO_CAPTIONS'),
+        'enabled' => env_flag('VIDEO_CAPTIONS', true),
         'threads' => env_int('VIDEO_CAPTION_THREADS', 2),
         'language' => env_string('VIDEO_CAPTION_LANGUAGE', 'en'),
     ],

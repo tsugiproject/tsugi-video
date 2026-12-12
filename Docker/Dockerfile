@@ -1,5 +1,36 @@
-# PHP, Apache, and FFmpeg. Whisper is not in this image. Captions stay off
-# until a later image adds whisper-cli and a model.
+# whisper.cpp and the English base model. The compiler does not stay in the app image.
+# base.en is the model bin/ubuntu.sh installs. A larger model is a different file.
+FROM debian:bookworm-slim AS whisper
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        cmake \
+        curl \
+        g++ \
+        git \
+        make \
+        pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+ARG WHISPER_VERSION=v1.9.6
+RUN git clone --depth 1 --branch "${WHISPER_VERSION}" https://github.com/ggml-org/whisper.cpp.git
+
+WORKDIR /src/whisper.cpp
+RUN cmake -S . -B build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_SHARED_LIBS=OFF \
+        -DGGML_NATIVE=OFF \
+        -DWHISPER_BUILD_TESTS=OFF \
+        -DWHISPER_BUILD_SERVER=OFF \
+    && cmake --build build -j"$(nproc)" --target whisper-cli \
+    && bash models/download-ggml-model.sh base.en \
+    && test "$(stat -c%s models/ggml-base.en.bin)" -ge 100000000 \
+    && install -m 0755 build/bin/whisper-cli /usr/local/bin/whisper-cli \
+    && install -m 0644 models/ggml-base.en.bin /opt/ggml-base.en.bin
+
+# PHP, Apache, FFmpeg, and that Whisper model.
 FROM php:8.4-apache-bookworm
 
 RUN apt-get update \
@@ -7,11 +38,15 @@ RUN apt-get update \
         ca-certificates \
         curl \
         ffmpeg \
+        libgomp1 \
     && docker-php-ext-install pdo_mysql \
     && a2enmod rewrite headers proxy proxy_http \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /var/www/video-server
+
+COPY --from=whisper /usr/local/bin/whisper-cli /usr/local/bin/whisper-cli
+COPY --from=whisper /opt/ggml-base.en.bin /var/www/video-server/models/ggml-base.en.bin
 
 COPY . /var/www/video-server
 
