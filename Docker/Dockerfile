@@ -30,29 +30,21 @@ RUN cmake -S . -B build \
     && install -m 0755 build/bin/whisper-cli /usr/local/bin/whisper-cli \
     && install -m 0644 models/ggml-base.en.bin /opt/ggml-base.en.bin
 
-# PHP, Apache, FFmpeg, and that Whisper model.
-FROM php:8.4-apache-bookworm
+# Playback. Apache, PHP, and the app. No encoder, no Whisper, no tusd.
+FROM php:8.4-apache-bookworm AS serve
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
-        curl \
-        ffmpeg \
-        libgomp1 \
     && docker-php-ext-install pdo_mysql \
-    && a2enmod rewrite headers proxy proxy_http \
+    && a2enmod rewrite headers \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /var/www/video-server
 
-COPY --from=whisper /usr/local/bin/whisper-cli /usr/local/bin/whisper-cli
-COPY --from=whisper /opt/ggml-base.en.bin /var/www/video-server/models/ggml-base.en.bin
-
 COPY . /var/www/video-server
 
-RUN bash bin/install-tusd.sh \
-    && install -m 0755 var/tusd/tusd /usr/local/bin/tusd \
-    && install -m 0644 Docker/apache.conf /etc/apache2/sites-available/video.conf \
+RUN install -m 0644 Docker/apache-serve.conf /etc/apache2/sites-available/video.conf \
     && install -m 0644 Docker/php.ini /usr/local/etc/php/conf.d/video.ini \
     && install -m 0755 Docker/entrypoint.sh /usr/local/bin/video-entrypoint \
     && install -m 0644 Docker/render-config.php /usr/local/bin/video-render-config.php \
@@ -61,10 +53,9 @@ RUN bash bin/install-tusd.sh \
     && a2enconf fqdn \
     && a2dissite 000-default \
     && a2ensite video \
-    && rm -rf var/tusd \
     && ln -sf /dev/stdout /var/log/apache2/video-access.log \
     && ln -sf /dev/stderr /var/log/apache2/video-error.log \
-    && mkdir -p /data/uploads /data/published/media \
+    && mkdir -p /data/published/media \
     && apachectl configtest \
     && chown -R www-data:www-data /var/www/video-server
 
@@ -72,3 +63,26 @@ EXPOSE 80
 
 ENTRYPOINT ["bash", "/usr/local/bin/video-entrypoint"]
 CMD ["web"]
+
+# Manage and the worker. Same app as serve, plus the encoder, Whisper, and tusd.
+FROM serve AS manage
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        ffmpeg \
+        libgomp1 \
+    && a2enmod proxy proxy_http \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=whisper /usr/local/bin/whisper-cli /usr/local/bin/whisper-cli
+COPY --from=whisper /opt/ggml-base.en.bin /var/www/video-server/models/ggml-base.en.bin
+
+RUN bash bin/install-tusd.sh \
+    && install -m 0755 var/tusd/tusd /usr/local/bin/tusd \
+    && rm -rf var/tusd \
+    && install -m 0644 Docker/apache.conf /etc/apache2/sites-available/video.conf \
+    && mkdir -p /data/uploads /data/published/media \
+    && apachectl configtest \
+    && chown www-data:www-data /var/www/video-server/models/ggml-base.en.bin

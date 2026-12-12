@@ -43,6 +43,7 @@ if ($path !== '' && $path !== '/') {
 }
 
 $manage = rtrim(env_string('VIDEO_MANAGE_URL', $base), '/');
+$serve = env_string('VIDEO_ROLE') === 'serve';
 $superUsers = [];
 foreach (explode(',', env_string('VIDEO_SUPER_USERS', 'dev@example.com')) as $email) {
     $email = trim($email);
@@ -71,7 +72,8 @@ $config = [
     'paths' => [
         // work/ and media/ are created under storage, so publish can rename.
         'storage' => '/data/published',
-        'collections' => '/data/uploads/collections',
+        // The serving container does not mount the upload disk.
+        'collections' => $serve ? '' : '/data/uploads/collections',
         'required_mount' => '/data/published',
         'ffmpeg' => 'ffmpeg',
         'ffprobe' => 'ffprobe',
@@ -88,17 +90,18 @@ $config = [
         'copy_compatible' => true,
     ],
     'captions' => [
-        'enabled' => env_flag('VIDEO_CAPTIONS', true),
+        'enabled' => $serve ? false : env_flag('VIDEO_CAPTIONS', true),
         'threads' => env_int('VIDEO_CAPTION_THREADS', 2),
         'language' => env_string('VIDEO_CAPTION_LANGUAGE', 'en'),
     ],
     'uploads' => ['max_bytes' => 5 * 1024 * 1024 * 1024],
     'tus' => [
-        'enabled' => env_flag('VIDEO_TUS'),
+        'enabled' => $serve ? false : env_flag('VIDEO_TUS'),
         'listen' => '127.0.0.1:1080',
         'binary' => '/usr/local/bin/tusd',
         // Same mount as collections, so a finished upload is a rename.
-        'staging' => '/data/uploads/tus-staging',
+        // Empty on the serving container, which does not mount the upload disk.
+        'staging' => $serve ? '' : '/data/uploads/tus-staging',
         'chunk_bytes' => 32 * 1024 * 1024,
         'concurrent' => 3,
         'max_bytes' => 0,

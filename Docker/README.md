@@ -1,6 +1,6 @@
 # Docker
 
-PHP, Apache, FFmpeg, and Whisper in one image. A second container encodes. MySQL is included, or point the app at a database you already run. The image carries `whisper-cli` and the English `base` model, `ggml-base.en.bin`, which is the model the Ubuntu installer uses.
+Two images. `tsugi-video:serve` is Apache and PHP, and it only plays video. `tsugi-video:manage` is that image plus FFmpeg, tusd, whisper.cpp, and the English `base` model. The worker container uses the manage image. MySQL is included, or point both images at a database you already run.
 
 The app needs a database and files. The files are three directories, and this setup keeps them on two mounts:
 
@@ -29,7 +29,9 @@ cp Docker/.env.example Docker/.env
 docker compose -f Docker/docker-compose.yml up --build
 ```
 
-Open <http://localhost:8080>. Sign in as `dev@example.com` with the dev password (`dev`, until you change it). That address is a superuser, so it can approve a collection. Google is off until `VIDEO_GOOGLE_CLIENT_ID` is set. The address has to be a real email shape. `dev@localhost` is rejected.
+Open <http://localhost:8081> and sign in as `dev@example.com` with the dev password (`dev`, until you change it). That address is a superuser, so it can approve a collection. Google is off until `VIDEO_GOOGLE_CLIENT_ID` is set. The address has to be a real email shape. `dev@localhost` is rejected.
+
+<http://localhost:8080> is the public player. A dashboard URL there says the server is read-only. Watch and embed links use that host.
 
 Change the passwords in `Docker/.env` before anything except your own machine can open the port. The bundled defaults are there so the first start has something to log in with.
 
@@ -48,13 +50,11 @@ VIDEO_PUBLISHED=/mnt/video
 
 Use the same path for both when one disk should hold everything. The container still sees two mounts, and each pair (`collections` with `tus-staging`, `work` with `media`) stays inside one of them, so the renames still work.
 
-The process in the container is `www-data`, uid 33. A host directory mounted here has to be writable by that user. The entrypoint creates the four directories and gives them to uid 33. It will not create them on the container's own disk. If `/data/uploads` or `/data/published` is not a mount, the container exits.
-
-The published disk is also checked on each upload and each encode (`paths.required_mount`). A missing upload mount is checked the same way when that path is set.
+The process in the container is `www-data`, uid 33. A host directory mounted here has to be writable by that user. The manage entrypoint creates the four directories and gives them to uid 33. It will not create them on the container's own disk. If a required path is not a mount, that container exits. The serving container checks `/data/published` only.
 
 ## What is running
 
-`web` serves the site on port 8080. It does not run ffmpeg. `worker` encodes one job at a time, starts the next job when one finishes, and checks the queue every 60 seconds if nothing else woke it. One worker container is the encoder. Do not scale it.
+`serve` is the public player on port 8080. It mounts the published disk and the lock volume, and it does not have FFmpeg, Whisper, or tusd. `manage` is the dashboard and API on port 8081. It mounts the upload disk as well. `worker` is the same manage image. It encodes one job at a time, starts the next job when one finishes, and checks the queue every 60 seconds if nothing else woke it. One worker container is the encoder. Do not scale it.
 
 To encode without waiting for that check:
 
@@ -66,7 +66,7 @@ docker compose -f Docker/docker-compose.yml exec -u www-data worker php bin/work
 
 ## Your own database
 
-Remove the `mysql` service and both `depends_on` blocks, and set the DSN to a host the containers can reach:
+Remove the `mysql` service and the `depends_on` blocks, and set the DSN to a host the containers can reach:
 
 ```sh
 VIDEO_MYSQL_DSN=mysql:host=10.1.2.3;port=3306;dbname=tsugi_video;charset=utf8mb4
@@ -88,13 +88,13 @@ Mount a file at `/config/config.php` and the entrypoint uses it instead of writi
 - `tus.binary` = `/usr/local/bin/tusd`
 - `tus.hook_url` = `http://127.0.0.1/api/tus/hook`
 
-`www-data` has to be able to read the file. `hook_url` stays on port 80 inside the container even when `base_url` is a public URL with another port. `base_url` is an origin with no path. This container serves the app at `/`.
+`www-data` has to be able to read the file. `hook_url` stays on port 80 inside the container even when `base_url` is a public URL with another port. `base_url` is an origin with no path. Both containers serve the app at `/`. On the serving container, leave `paths.collections` and `tus.staging` empty and leave `tus.enabled` false. That container does not mount the upload disk.
 
 Outside Docker, an empty `paths.collections` keeps uploads at `{storage}/collections`, which is the previous layout.
 
 ## Folder upload
 
-Set `VIDEO_TUS=1` and start again. The web container runs tusd on `127.0.0.1:1080` and Apache proxies `/tus/` to it. The browser does not open that port.
+Set `VIDEO_TUS=1` and start again. The manage container runs tusd on `127.0.0.1:1080` and Apache proxies `/tus/` to it. The browser does not open that port. The serving container does not proxy it.
 
 ## Captions
 
@@ -108,9 +108,10 @@ Apache in this container speaks HTTP. Put TLS on a proxy in front, and set `VIDE
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `VIDEO_PORT` | `8080` | Host port |
+| `VIDEO_PORT` | `8080` | Public player port |
+| `VIDEO_MANAGE_PORT` | `8081` | Dashboard port |
 | `VIDEO_BASE_URL` | `http://localhost:8080` | Public origin |
-| `VIDEO_MANAGE_URL` | same as the base URL | Set this only for a second host |
+| `VIDEO_MANAGE_URL` | `http://localhost:8081` | Dashboard origin |
 | `VIDEO_SUPER_USERS` | `dev@example.com` | Comma-separated |
 | `VIDEO_DEV_PASSWORD` | `dev` | Dev login, used while Google is unset |
 | `VIDEO_ADMIN_USER` | `admin` | Operator Basic auth |

@@ -5,7 +5,7 @@ name: tsugi-video
 
 x-app-env: &app-env
   VIDEO_BASE_URL: ${VIDEO_BASE_URL:-http://localhost:8080}
-  VIDEO_MANAGE_URL: ${VIDEO_MANAGE_URL:-}
+  VIDEO_MANAGE_URL: ${VIDEO_MANAGE_URL:-http://localhost:8081}
   VIDEO_REDIRECT_TO: ${VIDEO_REDIRECT_TO:-}
   VIDEO_APP_NAME: ${VIDEO_APP_NAME:-Video Server}
   VIDEO_ADMIN_USER: ${VIDEO_ADMIN_USER:-admin}
@@ -48,18 +48,40 @@ services:
       start_period: 30s
     restart: unless-stopped
 
-  web:
+  serve:
     build:
       context: ..
       dockerfile: Docker/Dockerfile
-    image: tsugi-video:local
+      target: serve
+    image: tsugi-video:serve
     init: true
     environment:
       <<: *app-env
+      VIDEO_ROLE: serve
+    volumes:
+      - ${VIDEO_PUBLISHED:-video-published}:/data/published
+      - video-var:/var/www/video-server/var
+    ports:
+      - "${VIDEO_PORT:-8080}:80"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
+
+  manage:
+    build:
+      context: ..
+      dockerfile: Docker/Dockerfile
+      target: manage
+    image: tsugi-video:manage
+    init: true
+    environment:
+      <<: *app-env
+      VIDEO_ROLE: manage
       VIDEO_WORKER_EXTERNAL: "1"
     volumes: *app-volumes
     ports:
-      - "${VIDEO_PORT:-8080}:80"
+      - "${VIDEO_MANAGE_PORT:-8081}:80"
     depends_on:
       mysql:
         condition: service_healthy
@@ -69,13 +91,16 @@ services:
     build:
       context: ..
       dockerfile: Docker/Dockerfile
-    image: tsugi-video:local
+      target: manage
+    image: tsugi-video:manage
     init: true
     command: ["worker"]
-    environment: *app-env
+    environment:
+      <<: *app-env
+      VIDEO_ROLE: manage
     volumes: *app-volumes
     depends_on:
-      web:
+      manage:
         condition: service_started
       mysql:
         condition: service_healthy
