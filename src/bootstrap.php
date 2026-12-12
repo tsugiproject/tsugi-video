@@ -1062,7 +1062,14 @@ function add_collection_admin(string $slug, string $email): void
         throw new InvalidArgumentException('They already administer that collection');
     }
     $insert = db()->prepare('INSERT INTO collection_admins (slug, user_id) VALUES (?,?)');
-    $insert->execute([$row['slug'], $userId]);
+    try {
+        $insert->execute([$row['slug'], $userId]);
+    } catch (PDOException $error) {
+        if ((string) $error->getCode() === '23000') {
+            throw new InvalidArgumentException('They already administer that collection');
+        }
+        throw $error;
+    }
 }
 
 // The approved owner stays. Anyone else can be removed, including by another administrator.

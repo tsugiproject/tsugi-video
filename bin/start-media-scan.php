@@ -484,6 +484,23 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         if ($collection === '') {
             $collection = $docCollection;
         }
+        // A name that is not a slug is dropped. The stored spelling is used so a
+        // caption lands in the same directory as the video.
+        if ($collection !== '') {
+            try {
+                placement_token($collection);
+                $known = collection_by_slug($collection);
+                if ($known) {
+                    $collection = (string) $known['slug'];
+                } else {
+                    out('WARN  ' . $relative . ' collection skipped: unknown collection');
+                    $collection = '';
+                }
+            } catch (InvalidArgumentException $error) {
+                out('WARN  ' . $relative . ' collection skipped: ' . $error->getMessage());
+                $collection = '';
+            }
+        }
         // A key in media.yaml wins. A blank key uses the path under the collection,
         // so week1/intro.mp4 becomes week1_intro. The yaml-relative name is only
         // used when the file is still outside the collection and will be copied in.
