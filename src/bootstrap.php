@@ -211,53 +211,6 @@ function require_media_mount(): void
     if ($storage === false || !$insideMount) {
         throw new RuntimeException('Storage directory must be inside required mount: ' . $required);
     }
-
-    // Uploads may live on another disk. That disk has to be a real mount too,
-    // or a missing volume is created on the boot disk and then filled.
-    $collections = pathof('collections');
-    if ($collections !== '') {
-        require_mounted_tree($collections, 'Collection directory');
-    }
-    $staging = tus_settings()['staging'];
-    if ($staging !== '') {
-        require_mounted_tree($staging, 'Upload staging');
-    }
-}
-
-// Refuse a path that sits on the root disk. A subdirectory of a mount is fine.
-// A missing leaf is fine when a parent is already a mount.
-function require_mounted_tree(string $path, string $label): void
-{
-    $path = rtrim($path, '/');
-    if ($path === '') {
-        throw new RuntimeException($label . ' is missing');
-    }
-    $probe = $path;
-    while (!file_exists($probe)) {
-        $parent = dirname($probe);
-        if ($parent === $probe) {
-            throw new RuntimeException($label . ' is missing: ' . $path);
-        }
-        $probe = $parent;
-    }
-    $real = realpath($probe);
-    if ($real === false || !is_dir($real)) {
-        throw new RuntimeException($label . ' is missing: ' . $path);
-    }
-    $stat = stat($real);
-    if (!$stat) {
-        throw new RuntimeException($label . ' is missing: ' . $path);
-    }
-    $current = $real;
-    while (dirname($current) !== $current) {
-        $parent = dirname($current);
-        $parentStat = stat($parent);
-        if ($parentStat && $parentStat['dev'] !== $stat['dev']) {
-            return;
-        }
-        $current = $parent;
-    }
-    throw new RuntimeException($label . ' is not mounted: ' . $path);
 }
 
 function mysql_config(): array
@@ -1183,13 +1136,8 @@ function collection_is_visible(string $slug): bool
 }
 
 // Pre-encoded tenant trees. The worker reads these files. Published HLS is elsewhere.
-// paths.collections puts this tree on another disk. Empty keeps it under storage.
 function collections_root(): string
 {
-    $override = pathof('collections');
-    if ($override !== '') {
-        return rtrim($override, '/');
-    }
     return rtrim(pathof('storage'), '/') . '/collections';
 }
 
@@ -1583,23 +1531,11 @@ function worker_in_apache_cgroup(): bool
     return is_string($text) && str_contains($text, 'apache2.service');
 }
 
-// The Docker web container sets this. The worker container does not.
-function video_worker_is_external(): bool
-{
-    foreach ([getenv('VIDEO_WORKER_EXTERNAL'), $_SERVER['VIDEO_WORKER_EXTERNAL'] ?? null] as $flag) {
-        if ($flag === '1') {
-            return true;
-        }
-    }
-    return false;
-}
-
-// Start one worker and return. False when this process is inside Apache, or when
-// VIDEO_WORKER_EXTERNAL=1, so cron or a separate container starts the encoder.
-// An Apache restart would kill ffmpeg. If a worker holds the lock, the new process exits.
+// Start one worker and return. False when this process is inside Apache, so cron
+// starts the encoder instead. If a worker holds the lock, the new process exits.
 function start_worker(): bool
 {
-    if (worker_in_apache_cgroup() || video_worker_is_external()) {
+    if (worker_in_apache_cgroup()) {
         return false;
     }
     $php = php_cli_binary();
