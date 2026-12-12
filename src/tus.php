@@ -2,9 +2,9 @@
 declare(strict_types=1);
 
 // Browser folder uploads. tusd stores the bytes outside the collection.
-// A finished file is renamed into {storage}/collections/{collection}/, which
-// is the folder Process media.yaml already scans. There is no separate inbox
-// directory. The uploader does not queue or encode anything.
+// A finished file is renamed into the collection folder, which is the folder
+// Process media.yaml already scans. There is no separate inbox directory.
+// The uploader does not queue or encode anything.
 
 /**
  * @return array{
@@ -245,9 +245,22 @@ function tus_ensure_staging(): string
     // Apache and tusd may be different users. The directory is not on the web.
     @chmod($dir, 0777);
     $real = realpath($dir);
-    $storage = realpath(pathof('storage'));
-    if ($real === false || $storage === false || ($real !== $storage && !str_starts_with($real, $storage . '/'))) {
+    if ($real === false) {
         throw new RuntimeException('Upload staging must stay inside storage');
+    }
+    // An explicit staging path may be on the upload disk, outside storage.
+    // The default path stays under storage so a symlink cannot point it elsewhere.
+    $configured = tus_settings()['staging'];
+    if ($configured !== '') {
+        $configuredReal = realpath($configured);
+        if ($configuredReal === false || $real !== $configuredReal) {
+            throw new RuntimeException('Upload staging is outside its configured directory');
+        }
+    } else {
+        $storage = realpath(pathof('storage'));
+        if ($storage === false || ($real !== $storage && !str_starts_with($real, $storage . '/'))) {
+            throw new RuntimeException('Upload staging must stay inside storage');
+        }
     }
     $collections = realpath(collections_root());
     if ($collections !== false && ($real === $collections || str_starts_with($real, $collections . '/'))) {

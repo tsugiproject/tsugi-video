@@ -2,5 +2,6 @@
 /var/
 /vendor/
 /models/
+/Docker/.env
 .DS_Store
 *.swp

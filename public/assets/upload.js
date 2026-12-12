@@ -131,9 +131,49 @@ async function storedSizes(slug) {
   return sizes;
 }
 
-function alreadyHere(file, sizes) {
-  const relative = (file.meta && file.meta.relativePath) || file.name;
+// Files this size or smaller are compared by SHA-256 when the name and length match.
+const HASH_LIMIT = 2 * 1024 * 1024;
+
+function relativePath(file) {
+  return (file.meta && file.meta.relativePath) || file.name;
+}
+
+function sameLength(file, sizes) {
+  const relative = relativePath(file);
   return sizes.has(relative) && sizes.get(relative) === file.size;
+}
+
+async function fileHash(file) {
+  const blob = file.data;
+  if (!blob || typeof blob.arrayBuffer !== 'function') {
+    throw new Error('Could not read a file to check');
+  }
+  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function storedHashes(slug, paths) {
+  const response = await fetch(api('/api/collections/' + encodeURIComponent(slug) + '/hashes'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paths }),
+    cache: 'no-store',
+  });
+  const text = await response.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error((text || 'Could not check which files are already here').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240));
+  }
+  if (!response.ok) throw new Error(data.error || 'Could not check which files are already here');
+  const hashes = new Map();
+  for (const file of data.files || []) {
+    if (file && typeof file.path === 'string' && typeof file.sha256 === 'string') {
+      hashes.set(file.path, file.sha256);
+    }
+  }
+  return hashes;
 }
 
 function leftHere(count) {
@@ -224,7 +264,11 @@ async function mount(slug) {
   });
   uppy.use(GoldenRetriever, { expires: 24 * 60 * 60 * 1000 });
   uppy.on('restored', () => forgetBrokenFileUrls(uppy));
-  uppy.on('upload', () => forgetBrokenFileUrls(uppy));
+  uppy.on('upload', () => {
+    forgetBrokenFileUrls(uppy);
+    const output = document.getElementById('upload-status');
+    if (output && output.textContent === 'Collection does not match') output.textContent = '';
+  });
   uppy.use(Tus, {
     endpoint: data.endpoint,
     chunkSize: data.chunk_bytes,
@@ -233,8 +277,13 @@ async function mount(slug) {
     removeFingerprintOnSuccess: true,
     allowedMetaFields: ['relativePath', 'name', 'type', 'collection'],
     fingerprint(file) {
-      const relative = (file.meta && file.meta.relativePath) || file.name;
-      return Promise.resolve(['tsugi-video', location.host, String(data.user), slug, relative, String(file.size), file.name].join('\n'));
+      const relative = relativePath(file);
+      const parts = ['tsugi-video', location.host, String(data.user), slug, relative, String(file.size), file.name];
+      if (file.size > HASH_LIMIT) return Promise.resolve(parts.join('\n'));
+      return fileHash(file).then((hex) => {
+        parts.push(hex);
+        return parts.join('\n');
+      });
     },
     onBeforeRequest: async (request) => {
       const fresh = await session(slug, false);
@@ -254,7 +303,21 @@ async function mount(slug) {
         say(error.message);
         return;
       }
-      const present = uppy.getFiles().filter((file) => !storedUpload(file) && alreadyHere(file, sizes));
+      const matched = uppy.getFiles().filter((file) => !storedUpload(file) && sameLength(file, sizes));
+      const small = matched.filter((file) => file.size <= HASH_LIMIT);
+      let hashes = new Map();
+      if (small.length) {
+        hashes = await storedHashes(slug, small.map((file) => relativePath(file)));
+      }
+      const present = [];
+      for (const file of matched) {
+        if (file.size > HASH_LIMIT) {
+          present.push(file);
+          continue;
+        }
+        const remote = hashes.get(relativePath(file));
+        if (remote && remote === await fileHash(file)) present.push(file);
+      }
       leftBehind = present.length;
       if (leftBehind) {
         uppy.removeFiles(present.map((file) => file.id));

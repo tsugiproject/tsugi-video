@@ -39,7 +39,7 @@ These fields are read:
 | `description` | Stored on the job and shown with the video. A block after `\|` is the usual way to write more than one line. |
 | `tags` | A comma-separated list, kept in the order written. Repeated tags are dropped. The library search matches them. |
 | `logical_key` | The public key for this video inside its collection, such as `lesson_01_hello`. Letters, numbers, dots, underscores, and hyphens. A blank key is built from the path: the suffix is dropped, and every other character that is not a letter or number becomes an underscore, so `lesson-01/hello.mp4` becomes `lesson_01_hello`. |
-| `collection` | Where the key is placed. Leave it out when the folder is uploaded into the collection you want. The scan then uses that collection. The dashboard passes the selected collection, and an entry that names a different one is skipped. |
+| `collection` | Where the key is placed. Leave it out when the folder is uploaded into the collection you want. The scan then uses that collection. The dashboard passes the selected collection. A name that is not that collection stops the scan before any video is queued. |
 | `sha256` | Compared with the file. A mismatch is a warning. The file is still queued. |
 | `size` | Compared with the file length in bytes. A mismatch is a warning. The file is still queued. |
 

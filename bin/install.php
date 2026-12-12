@@ -13,8 +13,16 @@ mysql_config();
 
 require_media_mount();
 
-foreach (['collections', 'work', 'media'] as $dir) {
-    $path = rtrim(pathof('storage'), '/') . '/' . $dir;
+$paths = [
+    collections_root(),
+    rtrim(pathof('storage'), '/') . '/work',
+    rtrim(pathof('storage'), '/') . '/media',
+];
+$staging = tus_settings()['staging'];
+if ($staging !== '') {
+    $paths[] = $staging;
+}
+foreach ($paths as $path) {
     if (!is_dir($path) && !mkdir($path, 0770, true)) {
         throw new RuntimeException('Cannot create ' . $path);
     }

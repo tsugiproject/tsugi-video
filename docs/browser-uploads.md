@@ -1,6 +1,6 @@
 # Folder uploads
 
-The Bulk Upload tab can take a folder from the browser and store it in the collection that is already selected. That folder is `{storage}/collections/{collection}/`. There is no separate inbox directory. The name of the folder you drop is not stored. The folders inside it are. Before any bytes are sent, a file whose path is already in that folder at the same length is left out. Upload everything without checking sends those files too. A file that is sent replaces the one at that path only after the upload finishes. A different length is a different file, so it is sent and replaces what was there. Files that are in the collection but not in this drop are left alone.
+The Bulk Upload tab can take a folder from the browser and store it in the collection that is already selected. That folder is `{storage}/collections/{collection}/`. There is no separate inbox directory. The name of the folder you drop is not stored. The folders inside it are. Before any bytes are sent, a file whose path is already in that folder at the same length is left out. A file of 2MB or smaller is also compared by SHA-256, and different contents are sent. That includes `media.yaml`. Upload everything without checking sends those files too. A file that is sent replaces the one at that path only after the upload finishes. A different length is a different file, so it is sent and replaces what was there. Files that are in the collection but not in this drop are left alone.
 
 Nothing is encoded by the upload. Process media.yaml hashes each video and leaves a video that already has a job alone. Uploading the same video again is fine. Encoding it again is not.
 
@@ -124,6 +124,6 @@ The tusd log shows `UploadCreated` and then the staging file stays empty. Look a
 
 An upload runs and then the file is not in the collection. Read the tusd terminal. The hook has to reach Apache on this machine. `php bin/tus-recover.php` moves a finished staging file that already passed the ownership check, and prints how many it moved.
 
-A second drop of the same folder leaves files that still have the same name and length, and sends the rest. Upload everything without checking replaces those paths too. Files that are not in the drop stay where they were.
+A second drop of the same folder leaves files that still have the same name and length. A file of 2MB or smaller is sent when its contents differ. Upload everything without checking replaces those paths too. Files that are not in the drop stay where they were.
 
 `php bin/tus-self-check.php` checks path rejection and the rename into a temporary directory. It does not talk to MySQL or to a real collection.

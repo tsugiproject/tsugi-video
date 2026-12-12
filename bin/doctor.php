@@ -19,9 +19,9 @@ echo 'mysql: ' . $mysql['dsn'] . "\n";
 $storage = rtrim(pathof('storage'), '/');
 echo 'storage: ' . $storage . "\n";
 echo 'lock_file: ' . pathof('lock_file') . "\n";
-foreach (['collections', 'work', 'media'] as $dir) {
-    echo $dir . ': ' . ($storage === '' ? '' : $storage . '/' . $dir) . "\n";
-}
+echo 'collections: ' . collections_root() . "\n";
+echo 'work: ' . ($storage === '' ? '' : $storage . '/work') . "\n";
+echo 'media: ' . ($storage === '' ? '' : $storage . '/media') . "\n";
 
 foreach (['ffmpeg', 'ffprobe', 'whisper'] as $key) {
     $binary = pathof($key);
