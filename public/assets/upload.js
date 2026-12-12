@@ -131,7 +131,14 @@ async function storedSizes(slug) {
   return sizes;
 }
 
+function isCatalog(file) {
+  const relative = String((file.meta && file.meta.relativePath) || file.name || '');
+  const base = relative.split(/[/\\]/).pop() || '';
+  return base.toLowerCase() === 'media.yaml';
+}
+
 function alreadyHere(file, sizes) {
+  if (isCatalog(file)) return false;
   const relative = (file.meta && file.meta.relativePath) || file.name;
   return sizes.has(relative) && sizes.get(relative) === file.size;
 }
