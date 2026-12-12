@@ -106,6 +106,41 @@ function storedUpload(file) {
   return !!(file.progress && file.progress.uploadComplete) && !file.error;
 }
 
+// Name and length. The checkbox sends every file even when both match.
+function uploadWithoutChecking() {
+  const box = document.getElementById('upload-all');
+  return !!(box && box.checked);
+}
+
+async function storedSizes(slug) {
+  const response = await fetch(api('/api/collections/' + encodeURIComponent(slug) + '/files'), { cache: 'no-store' });
+  const text = await response.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error((text || 'Could not check which files are already here').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240));
+  }
+  if (!response.ok) throw new Error(data.error || 'Could not check which files are already here');
+  const sizes = new Map();
+  for (const file of data.stored || []) {
+    if (file && typeof file.path === 'string' && typeof file.bytes === 'number') {
+      sizes.set(file.path, file.bytes);
+    }
+  }
+  return sizes;
+}
+
+function alreadyHere(file, sizes) {
+  const relative = (file.meta && file.meta.relativePath) || file.name;
+  return sizes.has(relative) && sizes.get(relative) === file.size;
+}
+
+function leftHere(count) {
+  if (count === 1) return 'Left 1 file that is already here.';
+  return 'Left ' + count + ' files that are already here.';
+}
+
 function refreshClear() {
   const row = document.getElementById('bulk-clear');
   const done = document.getElementById('clear-completed');
@@ -207,13 +242,42 @@ async function mount(slug) {
     },
   });
   uppy.setMeta({ collection: slug });
+  let leftBehind = 0;
+  const start = uppy.upload.bind(uppy);
+  uppy.upload = async () => {
+    leftBehind = 0;
+    if (!uploadWithoutChecking()) {
+      let sizes;
+      try {
+        sizes = await storedSizes(slug);
+      } catch (error) {
+        say(error.message);
+        return;
+      }
+      const present = uppy.getFiles().filter((file) => !storedUpload(file) && alreadyHere(file, sizes));
+      leftBehind = present.length;
+      if (leftBehind) {
+        uppy.removeFiles(present.map((file) => file.id));
+        say(leftHere(leftBehind));
+      }
+      const waiting = uppy.getFiles().filter((file) => !storedUpload(file));
+      if (waiting.length === 0) {
+        refreshClear();
+        if (leftBehind === 0) return start();
+        say(leftBehind === 1 ? 'That file is already here.' : 'All ' + leftBehind + ' files are already here.');
+        return;
+      }
+    }
+    return start();
+  };
   uppy.on('complete', (result) => {
     const stored = (result.successful || []).length;
     const failed = (result.failed || []).length;
     refreshClear();
-    if (!stored && !failed) return;
+    if (!stored && !failed && !leftBehind) return;
     let message = stored === 1 ? 'Stored 1 file.' : 'Stored ' + stored + ' files.';
     if (failed) message += ' ' + failed + ' failed.';
+    if (leftBehind) message += ' ' + leftHere(leftBehind);
     message += ' Process media.yaml encodes videos that have not yet been encoded.';
     say(message);
     document.dispatchEvent(new Event('collection-changed'));

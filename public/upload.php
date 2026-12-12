@@ -15,7 +15,8 @@ $tus = tus_running();
 <form id="upload">
     <?php if ($tus): ?>
         <div id="bulk-mode" hidden>
-            <p class="muted note">Drop one folder, or pick files. The folder you drop is this collection, so its name is not stored and the folders inside it are kept. Nothing already here is deleted. A finished upload replaces the file at that same path. Video files, <code>media.yaml</code>, text sidecars, and <code>.vtt</code> or <code>.srt</code> captions are stored. Other files are skipped. Process media.yaml encodes a video that has not yet been encoded. A matching file in <code>captions</code> is published as the captions.</p>
+            <p class="muted note">Drop one folder, or pick files. The folder you drop is this collection, so its name is not stored and the folders inside it are kept. Nothing already here is deleted. A file already here with the same name and length is not sent again. Upload everything without checking sends those too, and a finished upload replaces the file at that path. Video files, <code>media.yaml</code>, text sidecars, and <code>.vtt</code> or <code>.srt</code> captions are stored. Other files are skipped. Process media.yaml encodes a video that has not yet been encoded. A matching file in <code>captions</code> is published as the captions.</p>
+            <label class="check"><input type="checkbox" id="upload-all"> Upload everything without checking</label>
             <div id="uppy"></div>
             <div id="bulk-clear" class="form-row" hidden>
                 <button type="button" id="clear-completed" class="texty">Clear completed</button>

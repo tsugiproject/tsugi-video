@@ -66,11 +66,22 @@ CREATE TABLE IF NOT EXISTS applications (
   KEY applications_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Exists only after approval. owner_id is who may upload into the collection folder.
+-- Exists only after approval. owner_id is the applicant, who always remains an administrator.
 CREATE TABLE IF NOT EXISTS collections (
   slug VARCHAR(64) NOT NULL PRIMARY KEY,
   owner_id INT NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT collections_owner FOREIGN KEY (owner_id) REFERENCES users (id),
   KEY collections_owner (owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Everyone who may upload and manage the collection. The owner is the first row.
+CREATE TABLE IF NOT EXISTS collection_admins (
+  slug VARCHAR(64) NOT NULL,
+  user_id INT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (slug, user_id),
+  CONSTRAINT collection_admins_collection FOREIGN KEY (slug) REFERENCES collections (slug),
+  CONSTRAINT collection_admins_user FOREIGN KEY (user_id) REFERENCES users (id),
+  KEY collection_admins_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

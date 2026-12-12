@@ -44,7 +44,8 @@ collections/{collection}/{relative path} and encoded from there.
                  Only place keys in this collection. --collection NAME is the
                  same. Entries that name another collection are skipped. The
                  dashboard passes this. A hand-run scan does not, and may place
-                 keys where the yaml says.
+                 keys where the yaml says. A collection at the top of media.yaml
+                 is used when an entry does not name one.
 
 TXT;
 }
@@ -367,6 +368,10 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
 
     $courseDir = dirname($catalog);
     $courseHint = scalar_text($doc['course_hint'] ?? '');
+    $docCollection = scalar_text($doc['collection'] ?? '');
+    if ($docCollection !== '') {
+        out('collection: ' . $docCollection);
+    }
     $vocabName = array_key_exists('whisper_vocabulary', $doc) ? scalar_text($doc['whisper_vocabulary']) : null;
     $replaceName = array_key_exists('whisper_replacements', $doc) ? scalar_text($doc['whisper_replacements']) : null;
     $vocabPath = find_inbox_sidecar($inbox, $courseDir, $vocabName !== '' ? $vocabName : null, 'whisper-vocabulary');
@@ -476,6 +481,9 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         }
         $key = scalar_text($entry['logical_key'] ?? '');
         $collection = scalar_text($entry['collection'] ?? '');
+        if ($collection === '') {
+            $collection = $docCollection;
+        }
         // A key in media.yaml wins. A blank key uses the path under the collection,
         // so week1/intro.mp4 becomes week1_intro. The yaml-relative name is only
         // used when the file is still outside the collection and will be copied in.

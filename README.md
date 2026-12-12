@@ -15,13 +15,13 @@ Standalone PHP + MySQL video processing, captioning, HLS publishing and iframe p
 
 ## Collections
 
-Sign-in is Google when `google_client_id` is set. Each login stores the account. Emails in `super_users` are the operators, and they approve names on the People page. Anyone else can sign in and apply for a collection. They see no videos until that name is approved. The folder is `{storage}/collections/{collection}/`. The owner never supplies a server path.
+Sign-in is Google when `google_client_id` is set. Each login stores the account. Emails in `super_users` are the operators, and they approve names on the People page. Anyone else can sign in and apply for a collection. They see no videos until that name is approved. The folder is `{storage}/collections/{collection}/`. An administrator never supplies a server path. The applicant is the owner. A superuser, or anyone who already administers the collection, can add other people who have signed in. Those people can upload and manage it too. The owner stays.
 
 The dashboard starts with the collection. A collection that contains `media.yaml` is driven by that file: the page shows a name-and-length census and a Process button. Process scans that folder in the background and the page polls until it finishes. A yaml entry that names a different collection is skipped. A collection with no `media.yaml` has one form. Choose a video and an optional title. Leave the logical key blank and a logical key already written in `media.yaml` for that file is used. Otherwise the key is the file path without its suffix, with every other non-letter and non-number turned into an underscore. The upload stores the file in the collection and queues it.
 
-The jobs table follows the selected collection, including for a superuser. No selection means an empty list. Opening the dashboard lands on Library. Library, Files, Bulk Upload, Jobs, and People are separate pages that share the tab strip. Each request builds only that page. The library lists the selected collection, and opening a video keeps the collection on the way back. An owner sees their own collections. A superuser can see all of them.
+The jobs table follows the selected collection, including for a superuser. No selection means an empty list. Opening the dashboard lands on Library. Library, Files, Bulk Upload, Jobs, and People are separate pages that share the tab strip. Each request builds only that page. The library lists the selected collection, and opening a video keeps the collection on the way back. An administrator sees the collections they administer. A superuser can see all of them.
 
-The browser calls `/api/` with the session cookie, and those calls stay inside the collections that account owns. `api_token` and the admin Basic password are one operator. That caller can name any approved collection. Do not give the token to a tenant.
+The browser calls `/api/` with the session cookie, and those calls stay inside the collections that account administers. `api_token` and the admin Basic password are one operator. That caller can name any approved collection. Do not give the token to a tenant.
 
 Watch, embed, a collection playlist, a JSON Catalog, HLS, and caption files need no login.
 
@@ -64,7 +64,7 @@ curl -sS https://video.tsugi.org/watch/PY4E/catalog.json
 
 ## API
 
-The dashboard calls `/api/` with the session cookie. curl uses the Bearer token or HTTP Basic admin credentials. A value that still starts with `CHANGE_ME` is rejected. The cookie is limited to collections that account owns. The token and the Basic password are one operator and can name any approved collection. Browser writes also require an allowed Origin when the request sends one. Never put the token or the admin password in a player page. When `manage_url` is a different host, call the API on that host. `https://video.tsugi.org/api/` is not served.
+The dashboard calls `/api/` with the session cookie. curl uses the Bearer token or HTTP Basic admin credentials. A value that still starts with `CHANGE_ME` is rejected. The cookie is limited to collections that account administers. The token and the Basic password are one operator and can name any approved collection. Browser writes also require an allowed Origin when the request sends one. Never put the token or the admin password in a player page. When `manage_url` is a different host, call the API on that host. `https://video.tsugi.org/api/` is not served.
 
 ```sh
 curl -H 'Authorization: Bearer YOUR_TOKEN' -H 'Content-Type: application/json' \
@@ -79,7 +79,7 @@ curl -H 'Authorization: Bearer YOUR_TOKEN' -F 'file=@lecture.mp4' -F 'title=Lect
   https://video-manage.tsugi.org/api/uploads
 ```
 
-`POST /api/jobs` queues a file that is already inside `{storage}/collections/{collection}/`. `source` is the path relative to that folder. The file stays where it is. An empty `title` uses the `title` from a `media.yaml` in that collection, then the file name. `collection` is required on an upload and on that queue call. The operator token may name any approved collection. A signed-in owner may name only their own. Enqueueing consumes disk and CPU.
+`POST /api/jobs` queues a file that is already inside `{storage}/collections/{collection}/`. `source` is the path relative to that folder. The file stays where it is. An empty `title` uses the `title` from a `media.yaml` in that collection, then the file name. `collection` is required on an upload and on that queue call. The operator token may name any approved collection. A signed-in administrator may name only a collection they administer. Enqueueing consumes disk and CPU.
 
 ## Status and processing
 
@@ -105,7 +105,7 @@ A finished video has a Captions link on the dashboard and in the library. Upload
 ## Security and operational notes
 
 - Watch, embed, a collection playlist, a JSON Catalog, HLS, and caption files have no authentication. Finished video is public on purpose. The catalog lists only finished videos and does not include file paths, queue state, or errors.
-- The dashboard, job logs, caption editing, and `/api/` require a signed-in account or the operator token. An account sees the collections it owns. The token sees all of them.
+- The dashboard, job logs, caption editing, and `/api/` require a signed-in account or the operator token. An account sees the collections it administers. The token sees all of them.
 - No viewer analytics yet. Apache access logs may still collect IP addresses by default; configure retention according to your policy.
 - Production should require HTTPS and set restrictive upload limits, a private admin path or additional IP restrictions, and rate limiting. The operator Basic password is acceptable only over HTTPS. Keep `api_token` on the server.
 - Prefer running cron as a dedicated service account, not root. Give it access to config, storage, and MySQL; Apache must read media files and execute PHP.
