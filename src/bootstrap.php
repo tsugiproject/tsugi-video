@@ -335,6 +335,8 @@ function ensure_job_columns(PDO $pdo): void
         'tags' => 'ALTER TABLE jobs ADD COLUMN tags TEXT NULL',
         'views' => 'ALTER TABLE jobs ADD COLUMN views INT NOT NULL DEFAULT 0',
         'source_bytes' => 'ALTER TABLE jobs ADD COLUMN source_bytes BIGINT NULL',
+        'caption_sha256' => 'ALTER TABLE jobs ADD COLUMN caption_sha256 CHAR(64) NULL',
+        'captions_update_at' => 'ALTER TABLE jobs ADD COLUMN captions_update_at DATETIME NULL',
     ];
     foreach ($add as $name => $statement) {
         if (!isset($names[$name])) {
@@ -2507,7 +2509,112 @@ function save_caption_track(string $id, string $language, string $contents): arr
         @unlink($partial);
         throw new RuntimeException('Could not publish captions');
     }
+    note_captions_updated($id);
     return caption_track_info($language);
+}
+
+// SHA-256 of a captions file in the course folder. The scan compares this
+// with the hash stored on the job.
+function caption_file_sha256(string $path): ?string
+{
+    if (!is_file($path) || !is_readable($path)) {
+        return null;
+    }
+    $hash = hash_file('sha256', $path);
+    if (!is_string($hash) || !preg_match('/^[a-f0-9]{64}$/', $hash)) {
+        return null;
+    }
+    return $hash;
+}
+
+/**
+ * @param array<string, mixed> $job
+ */
+function job_caption_sha256(array $job): ?string
+{
+    $hash = $job['caption_sha256'] ?? null;
+    if (!is_string($hash)) {
+        return null;
+    }
+    $hash = strtolower(trim($hash));
+    if (!preg_match('/^[a-f0-9]{64}$/', $hash)) {
+        return null;
+    }
+    return $hash;
+}
+
+function store_caption_sha256(string $id, string $hash): void
+{
+    if (!is_content_id($id) || !preg_match('/^[a-f0-9]{64}$/', $hash)) {
+        throw new InvalidArgumentException('Invalid caption hash');
+    }
+    $statement = db()->prepare('UPDATE jobs SET caption_sha256=?, updated_at=CURRENT_TIMESTAMP WHERE id=?');
+    $statement->execute([$hash, $id]);
+}
+
+// When the published captions change. Recording an unchanged file does not.
+function note_captions_updated(string $id): void
+{
+    if (!is_content_id($id)) {
+        throw new InvalidArgumentException('Invalid content id');
+    }
+    $statement = db()->prepare('UPDATE jobs SET captions_update_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?');
+    $statement->execute([$id]);
+}
+
+// True when the published English track is already this WebVTT text.
+function published_caption_text_matches(string $id, string $text): bool
+{
+    if (!is_content_id($id)) {
+        return false;
+    }
+    $path = content_dir('media', $id) . '/' . caption_track_file('en');
+    if (!is_file($path)) {
+        return false;
+    }
+    $have = file_get_contents($path);
+    return is_string($have) && $have === $text;
+}
+
+// A finished video stays encoded. A captions file whose hash is not the one
+// stored on the job is copied onto the published video. The first time, a
+// file that is already that track is only recorded.
+// $apply false reports without writing.
+/**
+ * @return 'same'|'updated'
+ */
+function sync_prepared_captions(string $id, string $path, ?string $storedHash, bool $apply): string
+{
+    $hash = caption_file_sha256($path);
+    if ($hash === null) {
+        throw new RuntimeException('Could not hash captions');
+    }
+    $stored = strtolower(trim((string) $storedHash));
+    if ($stored === $hash) {
+        $media = content_dir('media', $id);
+        $track = $media . '/' . caption_track_file('en');
+        // A dry-run with the media volume unmounted cannot see the track.
+        if (is_file($track) || (!$apply && !is_dir($media))) {
+            return 'same';
+        }
+    }
+    $raw = file_get_contents($path);
+    if (!is_string($raw)) {
+        throw new RuntimeException('Could not read prepared captions');
+    }
+    $text = caption_vtt_text($raw);
+    if ($stored === '' && published_caption_text_matches($id, $text)) {
+        if ($apply) {
+            store_caption_sha256($id, $hash);
+        }
+        return 'same';
+    }
+    if (!$apply) {
+        return 'updated';
+    }
+    save_caption_track($id, 'en', $text);
+    store_caption_sha256($id, $hash);
+    return 'updated';
 }
 
 function delete_caption_track(string $id, string $language): void
@@ -2537,6 +2644,7 @@ function delete_caption_track(string $id, string $language): void
     if (!unlink($real)) {
         throw new RuntimeException('Could not remove captions');
     }
+    note_captions_updated($id);
 }
 
 /**

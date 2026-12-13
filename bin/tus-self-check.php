@@ -121,6 +121,14 @@ file_put_contents($captionRoot . '/nested/captions/week/clip.vtt', "WEBVTT\nnest
 file_put_contents($captionRoot . '/captions/nested/week/clip.vtt', "WEBVTT\nhigher\n");
 file_put_contents($captionRoot . '/legacy/clip.m4v', 'video');
 file_put_contents($captionRoot . '/whisper/vtt/legacy/clip.vtt', "WEBVTT\n");
+$captionHash = caption_file_sha256($captionRoot . '/captions/lesson/clip.vtt');
+expect_same('caption sha256', (string) $captionHash, hash('sha256', "WEBVTT\n"));
+if (caption_file_sha256($captionRoot . '/captions/lesson/missing.vtt') !== null) {
+    echo "FAIL missing caption hash\n";
+    $failed++;
+} else {
+    echo "OK   missing caption hash\n";
+}
 $found = find_prepared_caption($captionRoot . '/lesson/clip.m4v', $captionRoot);
 expect_same('course caption', (string) $found, (string) realpath($captionRoot . '/captions/lesson/clip.vtt'));
 $nested = find_prepared_caption($captionRoot . '/nested/week/clip.m4v', $captionRoot);

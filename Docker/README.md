@@ -98,7 +98,7 @@ Set `VIDEO_TUS=1` and start again. The manage container runs tusd on `127.0.0.1:
 
 ## Captions
 
-`VIDEO_CAPTIONS` defaults to `1`. A job with captions extracts audio and runs Whisper with `/var/www/video-server/models/ggml-base.en.bin`. Set `VIDEO_CAPTIONS=0` to publish without transcription. A prepared WebVTT next to the video is used as-is, and Whisper is not run for that file. `base.en` is the small English model. A larger one is a different file and more RAM, and this image does not download it.
+`VIDEO_CAPTIONS` defaults to `1`. A job with captions extracts audio and runs Whisper with `/var/www/video-server/models/ggml-base.en.bin`. Set `VIDEO_CAPTIONS=0` to publish without transcription. A prepared WebVTT next to the video is used as-is, and Whisper is not run for that file. Process media.yaml again after that file changes and the new captions replace the published track. The video is not encoded again. `base.en` is the small English model. A larger one is a different file and more RAM, and this image does not download it.
 
 ## HTTPS
 

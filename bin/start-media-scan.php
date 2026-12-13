@@ -2,7 +2,9 @@
 declare(strict_types=1);
 
 // Hash the videos named by a folder's media.yaml and queue any SHA-256 this
-// server has not already queued or finished. Pass the folder. There is no default.
+// server has not already queued or finished. A changed captions file is copied
+// onto a finished video and that video is not encoded again. Pass the folder.
+// There is no default.
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
@@ -31,7 +33,12 @@ A matching WebVTT at captions/{same folders}/{same name}.vtt is the captions
 for that video. whisper/vtt is also read. Whisper is not run for it. The
 dashboard passes the selected collection folder.
 
-A run only reports what it would queue. Pass --enqueue to queue videos.
+A completed video is not encoded again. The scan keeps the SHA-256 of that
+captions file. When the file changes, the new captions are copied onto the
+published video.
+
+A run only reports what it would queue or which captions it would copy.
+Pass --enqueue to queue videos and to copy changed captions.
 A file already under {storage}/collections is encoded from that path. A file
 outside collections, with a collection name, is copied to
 collections/{collection}/{relative path} and encoded from there.
@@ -431,7 +438,7 @@ function refuse_mismatched_collection(string $catalog, ?string $onlyCollection):
 }
 
 /**
- * @param array{queued:int,queued_status:int,processing:int,completed:int,failed:int,missing:int,mismatch:int,unsafe:int,skipped:int} $totals
+ * @param array{queued:int,queued_status:int,processing:int,completed:int,failed:int,missing:int,mismatch:int,unsafe:int,skipped:int,captions_copied:int,captions_same:int} $totals
  */
 function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, array &$totals, int &$queuedNow, ?string $onlyCollection): bool
 {
@@ -615,6 +622,7 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         }
         $caption = find_prepared_caption($path, $courseDir);
         $captionName = prepared_caption_name($relative);
+        $captionHash = null;
         if ($caption !== null && $captionName !== null) {
             $courseReal = realpath($courseDir);
             $shown = $captionName;
@@ -622,6 +630,12 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                 $shown = substr($caption, strlen($courseReal) + 1);
             }
             out('      captions ' . $shown);
+            $captionHash = caption_file_sha256($caption);
+            if ($captionHash === null) {
+                out('WARN  could not hash captions  ' . $relative);
+            } else {
+                out('      caption ' . $captionHash);
+            }
             // A folder upload already stored this file beside the video. A scan of
             // a folder outside collections has to copy it in, or the worker cannot see it.
             if (!$dry && $collection !== '' && !path_in_collections($caption)) {
@@ -654,6 +668,20 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                 }
                 $totals[$status === 'queued' ? 'queued_status' : $status]++;
                 out(($dry ? 'would keep' : 'keep') . '  ' . $status . '  ' . $hash . '  ' . $relative);
+                if ($status === 'completed' && $caption !== null && $captionHash !== null) {
+                    $captionAction = '';
+                    try {
+                        $captionAction = sync_prepared_captions($hash, $caption, job_caption_sha256($existing), !$dry);
+                    } catch (InvalidArgumentException | RuntimeException $error) {
+                        out('WARN  captions ' . $relative . ' ' . $error->getMessage());
+                    }
+                    if ($captionAction === 'updated') {
+                        $totals['captions_copied']++;
+                        out(($dry ? 'would copy captions' : 'copy captions') . '  ' . $relative);
+                    } elseif ($captionAction === 'same') {
+                        $totals['captions_same']++;
+                    }
+                }
                 continue;
             }
             if ($status === 'failed') {
@@ -752,6 +780,8 @@ try {
         'mismatch' => 0,
         'unsafe' => 0,
         'skipped' => 0,
+        'captions_copied' => 0,
+        'captions_same' => 0,
     ];
     $stopped = false;
     foreach ($catalogs as $catalog) {
@@ -769,6 +799,8 @@ try {
     out('Failed, left alone: ' . $totals['failed']);
     out('Missing files: ' . $totals['missing']);
     out('SHA-256 mismatches: ' . $totals['mismatch']);
+    out(($dry ? 'Would copy captions: ' : 'Captions copied: ') . $totals['captions_copied']);
+    out('Captions unchanged: ' . $totals['captions_same']);
     if ($totals['unsafe'] > 0) {
         out('Unsafe paths: ' . $totals['unsafe']);
     }

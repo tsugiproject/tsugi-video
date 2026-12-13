@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   captions TINYINT NOT NULL DEFAULT 1,
   caption_prompt TEXT NULL,
   caption_replacements TEXT NULL,
+  caption_sha256 CHAR(64) NULL,
+  captions_update_at DATETIME NULL,
   error TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   started_at DATETIME NULL,

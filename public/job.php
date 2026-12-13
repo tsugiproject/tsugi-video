@@ -88,6 +88,8 @@ if ($seconds !== null && $seconds > 0) {
             <tr><th>Progress</th><td><?= round((float) $job['progress']) ?>%<div class="progress"><span style="width:<?= e((string) max(0, min(100, (float) $job['progress']))) ?>%"></span></div></td></tr>
             <tr><th>Duration</th><td><?= e($clock) ?></td></tr>
             <tr><th>Views</th><td><?= e(number_format((int) ($job['views'] ?? 0))) ?></td></tr>
+            <tr><th>Caption SHA-256</th><td class="sha"><?= e(job_caption_sha256($job) ?? '—') ?></td></tr>
+            <tr><th>Captions updated</th><td><time data-utc="<?= e((string) ($job['captions_update_at'] ?? '')) ?>"><?= e($job['captions_update_at'] ?: '—') ?></time></td></tr>
             <?php if ((string) ($job['error'] ?? '') !== ''): ?>
                 <tr><th>Error</th><td class="status-failed"><?= e((string) $job['error']) ?></td></tr>
             <?php endif; ?>
