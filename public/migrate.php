@@ -54,7 +54,7 @@ dashboard_begin('migrate');
     ?>
     <h2><?= $number ?>. <?= e($step['title']) ?></h2>
     <p><?= e($step['explain']) ?></p>
-    <p><strong><?= e(migrate_state_label($state)) ?>.</strong> <?= e((string) $status['summary']) ?></p>
+    <p<?= $status['warning'] ? ' class="status-failed"' : '' ?>><strong><?= e(migrate_state_label($state)) ?>.</strong> <?= e((string) $status['summary']) ?></p>
     <?php if ($state === 'ready' && $step['id'] === 'owner-assign' && $status['rows'] !== []): ?>
         <table>
             <thead><tr><th>Video</th><th>Source</th><th>Placements</th><th>Result</th></tr></thead>
@@ -108,5 +108,28 @@ dashboard_begin('migrate');
         </form>
     <?php endif; ?>
 <?php endforeach; ?>
+<?php $owned = migrate_owned_rows(); ?>
+<details>
+    <summary>Current owners<?php if ($owned !== []): ?> (<?= count($owned) ?>)<?php endif; ?></summary>
+    <?php if (migrate_owner_column() === null): ?>
+        <p class="muted">The owner column is not in this database yet.</p>
+    <?php elseif ($owned === []): ?>
+        <p class="muted">No video has an owner yet.</p>
+    <?php else: ?>
+        <table>
+            <thead><tr><th>Video</th><th>Owner</th><th>Source</th><th>Placements</th></tr></thead>
+            <tbody>
+                <?php foreach ($owned as $row): ?>
+                    <tr>
+                        <td><?= e($row['title']) ?><small class="sha"><?= e($row['id']) ?></small></td>
+                        <td><?= e($row['owner']) ?></td>
+                        <td><small><?= e($row['source']) ?></small></td>
+                        <td><small><?= e($row['placements']) ?></small></td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    <?php endif; ?>
+</details>
 <?php
 dashboard_end('migrate');

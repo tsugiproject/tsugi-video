@@ -207,6 +207,13 @@ expect_same('pointer names the owner', str_contains($note, 'owned by PY4E') ? 'y
 expect_same('pointer does not offer a claim', str_contains(strtolower($note), 'claim') ? 'yes' : 'no', 'no');
 $nullNote = job_pointer_note('OTHER', ['intro'], null);
 expect_same('unowned pointer does not offer a claim', str_contains(strtolower($nullNote), 'claim') ? 'yes' : 'no', 'no');
+$missingFolder = sys_get_temp_dir() . '/video-collections-missing-' . bin2hex(random_bytes(4));
+expect_same('missing collections folder blocks assign', migrate_folder_error($missingFolder) === null ? 'open' : 'closed', 'closed');
+expect_same('unconfigured collections folder blocks assign', migrate_folder_error('') === null ? 'open' : 'closed', 'closed');
+$readableFolder = sys_get_temp_dir() . '/video-collections-' . bin2hex(random_bytes(4));
+mkdir($readableFolder);
+expect_same('readable collections folder', migrate_folder_error($readableFolder) === null ? 'open' : 'closed', 'open');
+rmdir($readableFolder);
 expect_same('claim helper is gone', function_exists('claim_job_owner') ? 'yes' : 'no', 'no');
 expect_same('release helper is gone', function_exists('release_job_owner') ? 'yes' : 'no', 'no');
 

@@ -18,7 +18,7 @@ function migrate_catalog(): array
         [
             'id' => 'owner-assign',
             'title' => 'Assign unambiguous owners',
-            'explain' => 'Gives a video an owner only when its source path and its placements name a single collection. An owner that is already set is left as it is. Anything unclear is left for the next step. Mount the media volume first, so a source path can be matched to a collection folder. This step can be run again after the volume is mounted.',
+            'explain' => 'Gives a video an owner only when its source path and its placements name a single collection. An owner that is already set is left as it is. Anything unclear is left for the next step. This step waits until the collections folder can be read, so a missing volume cannot hide a source path. It can be run again after the folder is mounted.',
         ],
         [
             'id' => 'owner-resolve',
@@ -43,7 +43,7 @@ function migrate_state_label(string $state): string
 }
 
 /**
- * @return array{state: string, summary: string, rows: list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}>, collections: list<string>}
+ * @return array{state: string, summary: string, rows: list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}>, collections: list<string>, warning: bool}
  */
 function migrate_status(string $id): array
 {
@@ -131,15 +131,16 @@ function migrate_owner_decision(?string $source, array $placements, array $known
 /**
  * @param list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}> $rows
  * @param list<string> $collections
- * @return array{state: string, summary: string, rows: list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}>, collections: list<string>}
+ * @return array{state: string, summary: string, rows: list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}>, collections: list<string>, warning: bool}
  */
-function migrate_result(string $state, string $summary, array $rows = [], array $collections = []): array
+function migrate_result(string $state, string $summary, array $rows = [], array $collections = [], bool $warning = false): array
 {
     return [
         'state' => $state,
         'summary' => $summary,
         'rows' => $rows,
         'collections' => $collections,
+        'warning' => $warning,
     ];
 }
 
@@ -173,7 +174,7 @@ function migrate_owner_column(): ?array
 }
 
 /**
- * @return array{state: string, summary: string, rows: list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}>, collections: list<string>}
+ * @return array{state: string, summary: string, rows: list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}>, collections: list<string>, warning: bool}
  */
 function migrate_status_owner_column(): array
 {
@@ -229,6 +230,30 @@ function migrate_known_collections(): array
         $list[] = $row['slug'];
     }
     return ['known' => $known, 'list' => $list];
+}
+
+// Null when the folder can be listed. Otherwise a warning, and automatic assignment must not run.
+function migrate_folder_error(string $path): ?string
+{
+    $path = rtrim($path, '/');
+    if ($path === '') {
+        return 'The collections folder is not configured. Automatic ownership assignment is paused until it can be read.';
+    }
+    $real = realpath($path);
+    if ($real === false || !is_dir($real) || !is_readable($real)) {
+        return 'The collections folder is not available (' . $path . '). Automatic ownership assignment is paused until that folder can be read.';
+    }
+    $handle = opendir($real);
+    if ($handle === false) {
+        return 'The collections folder could not be read (' . $real . '). Automatic ownership assignment is paused until that folder can be read.';
+    }
+    closedir($handle);
+    return null;
+}
+
+function migrate_collections_root_error(): ?string
+{
+    return migrate_folder_error(collections_root());
 }
 
 function migrate_source_slug(string $path): ?string
@@ -331,13 +356,17 @@ function migrate_split_rows(array $rows): array
 }
 
 /**
- * @return array{state: string, summary: string, rows: list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}>, collections: list<string>}
+ * @return array{state: string, summary: string, rows: list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}>, collections: list<string>, warning: bool}
  */
 function migrate_status_owner_assign(): array
 {
     $column = migrate_status_owner_column();
     if ($column['state'] !== 'complete') {
         return migrate_result('blocked', 'Add the owner column first.');
+    }
+    $rootError = migrate_collections_root_error();
+    if ($rootError !== null && migrate_unowned_count() > 0) {
+        return migrate_result('blocked', $rootError, [], [], true);
     }
     $rows = migrate_unowned_rows();
     [$assign, $hold] = migrate_split_rows($rows);
@@ -359,6 +388,10 @@ function migrate_status_owner_assign(): array
 
 function migrate_apply_owner_assign(): string
 {
+    $rootError = migrate_collections_root_error();
+    if ($rootError !== null && migrate_unowned_count() > 0) {
+        throw new RuntimeException($rootError);
+    }
     $status = migrate_status_owner_assign();
     if ($status['state'] === 'blocked') {
         throw new RuntimeException($status['summary']);
@@ -391,19 +424,35 @@ function migrate_apply_owner_assign(): string
 }
 
 /**
- * @return array{state: string, summary: string, rows: list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}>, collections: list<string>}
+ * @return array{state: string, summary: string, rows: list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}>, collections: list<string>, warning: bool}
  */
 function migrate_status_owner_resolve(): array
 {
-    $assign = migrate_status_owner_assign();
-    if ($assign['state'] === 'blocked') {
-        return migrate_result('blocked', $assign['summary']);
+    $column = migrate_status_owner_column();
+    if ($column['state'] !== 'complete') {
+        return migrate_result('blocked', 'Add the owner column first.');
     }
-    if ($assign['state'] === 'ready') {
-        return migrate_result('blocked', 'Assign the unambiguous owners first.');
+    $rootError = migrate_collections_root_error();
+    if ($rootError === null) {
+        $assign = migrate_status_owner_assign();
+        if ($assign['state'] === 'blocked') {
+            return migrate_result('blocked', $assign['summary']);
+        }
+        if ($assign['state'] === 'ready') {
+            return migrate_result('blocked', 'Assign the unambiguous owners first.');
+        }
     }
     $rows = migrate_unowned_rows();
-    [, $hold] = migrate_split_rows($rows);
+    if ($rootError !== null) {
+        $hold = [];
+        foreach ($rows as $row) {
+            $row['decision'] = '';
+            $row['reason'] = 'The collections folder could not be read, so choose an owner for this video.';
+            $hold[] = $row;
+        }
+    } else {
+        [, $hold] = migrate_split_rows($rows);
+    }
     if ($hold === []) {
         return migrate_result('complete', 'Every video has an owner.');
     }
@@ -449,7 +498,7 @@ function migrate_assign_owner(string $jobId, string $collection): string
 }
 
 /**
- * @return array{state: string, summary: string, rows: list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}>, collections: list<string>}
+ * @return array{state: string, summary: string, rows: list<array{id: string, title: string, source: string, placements: string, decision: string, reason: string}>, collections: list<string>, warning: bool}
  */
 function migrate_status_owner_required(): array
 {
@@ -493,4 +542,40 @@ function migrate_apply_owner_required(): string
     }
     db()->exec('ALTER TABLE jobs MODIFY owner_collection VARCHAR(64) NOT NULL');
     return 'The owner column now requires a value.';
+}
+
+/**
+ * Owners already stored. Read-only. Empty when the column is not there yet.
+ *
+ * @return list<array{id: string, title: string, owner: string, source: string, placements: string}>
+ */
+function migrate_owned_rows(): array
+{
+    if (migrate_owner_column() === null || !migrate_has_table('placements')) {
+        return [];
+    }
+    $sql = "SELECT j.id, j.title, j.owner_collection, j.source_path,
+        GROUP_CONCAT(CONCAT(p.collection, ' / ', p.logical_key) ORDER BY p.collection, p.logical_key SEPARATOR ', ') AS placements
+        FROM jobs j
+        LEFT JOIN placements p ON p.job_id = j.id
+        WHERE j.owner_collection IS NOT NULL AND TRIM(j.owner_collection) <> ''
+        GROUP BY j.id, j.title, j.owner_collection, j.source_path
+        ORDER BY j.owner_collection, j.title, j.id";
+    $rows = [];
+    foreach (db()->query($sql) as $job) {
+        if (!is_array($job) || !is_string($job['id'] ?? null) || !is_string($job['owner_collection'] ?? null)) {
+            continue;
+        }
+        $title = is_string($job['title'] ?? null) ? trim($job['title']) : '';
+        $source = is_string($job['source_path'] ?? null) ? $job['source_path'] : '';
+        $placements = is_string($job['placements'] ?? null) ? $job['placements'] : '';
+        $rows[] = [
+            'id' => $job['id'],
+            'title' => $title === '' ? $job['id'] : $title,
+            'owner' => $job['owner_collection'],
+            'source' => $source === '' ? '—' : $source,
+            'placements' => $placements === '' ? '—' : $placements,
+        ];
+    }
+    return $rows;
 }
