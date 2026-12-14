@@ -545,8 +545,12 @@ function fail_page(string $error, int $code): never
 }
 
 // Playback is cached on the public host. The player page and its media stay on that host.
+// CLI has no request host, so the worker and the tests do not read config for this.
 function redirect_playback_to_public_host(): void
 {
+    if (PHP_SAPI === 'cli') {
+        return;
+    }
     $manage = separate_manage_url();
     if ($manage === null || request_host() !== url_host($manage)) {
         return;
@@ -596,7 +600,7 @@ function redirect_playback_to_public_host(): void
 // The cached host serves watch and embed pages. Other URLs are refused without naming the management host.
 function enforce_public_host_limits(): void
 {
-    if (separate_manage_url() === null || !public_host_is_limited()) {
+    if (PHP_SAPI === 'cli' || separate_manage_url() === null || !public_host_is_limited()) {
         return;
     }
     $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
