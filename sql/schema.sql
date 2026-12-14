@@ -19,10 +19,10 @@ CREATE TABLE IF NOT EXISTS jobs (
   caption_replacements TEXT NULL,
   caption_sha256 CHAR(64) NULL,
   captions_update_at DATETIME NULL,
-  -- The collection that created this job, or the one that claimed it while this
-  -- was null. No foreign key: deleting a collection must not clear this and let
-  -- a later upload take the job.
-  owner_collection VARCHAR(64) NULL,
+  -- The collection that created this job. Set on insert and left alone after that.
+  -- No foreign key: deleting a collection must not clear this and let a later
+  -- upload take the job.
+  owner_collection VARCHAR(64) NOT NULL,
   error TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   started_at DATETIME NULL,

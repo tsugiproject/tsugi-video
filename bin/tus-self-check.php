@@ -184,4 +184,37 @@ $remove = static function (string $path) use (&$remove): void {
 $remove($root);
 $remove($captionRoot);
 
+require dirname(__DIR__) . '/src/migrate.php';
+
+$known = ['py4e' => 'PY4E', 'other' => 'OTHER'];
+$ownerOf = static function (?string $source, array $placements) use ($known): string {
+    return (string) (migrate_owner_decision($source, $placements, $known)['owner'] ?? '');
+};
+expect_same('owner from source', $ownerOf('PY4E', []), 'PY4E');
+expect_same('owner from one placement', $ownerOf(null, ['PY4E']), 'PY4E');
+expect_same('owner when source and placement agree', $ownerOf('py4e', ['PY4E', 'py4e']), 'PY4E');
+expect_same('two collections stay unowned', $ownerOf('PY4E', ['OTHER']), '');
+expect_same('unknown source stays unowned', $ownerOf('GONE', ['PY4E']), '');
+expect_same('nothing named stays unowned', $ownerOf(null, []), '');
+
+$unowned = ['id' => 'abc', 'owner_collection' => null];
+$owned = ['id' => 'abc', 'owner_collection' => 'PY4E'];
+expect_same('null owner cannot edit', job_collection_may_update($unowned, 'PY4E') ? 'yes' : 'no', 'no');
+expect_same('owner can edit', job_collection_may_update($owned, 'py4e') ? 'yes' : 'no', 'yes');
+expect_same('other collection cannot edit', job_collection_may_update($owned, 'OTHER') ? 'yes' : 'no', 'no');
+$note = job_pointer_note('OTHER', ['intro'], 'PY4E');
+expect_same('pointer names the owner', str_contains($note, 'owned by PY4E') ? 'yes' : 'no', 'yes');
+expect_same('pointer does not offer a claim', str_contains(strtolower($note), 'claim') ? 'yes' : 'no', 'no');
+$nullNote = job_pointer_note('OTHER', ['intro'], null);
+expect_same('unowned pointer does not offer a claim', str_contains(strtolower($nullNote), 'claim') ? 'yes' : 'no', 'no');
+$missingFolder = sys_get_temp_dir() . '/video-collections-missing-' . bin2hex(random_bytes(4));
+expect_same('missing collections folder blocks assign', migrate_folder_error($missingFolder) === null ? 'open' : 'closed', 'closed');
+expect_same('unconfigured collections folder blocks assign', migrate_folder_error('') === null ? 'open' : 'closed', 'closed');
+$readableFolder = sys_get_temp_dir() . '/video-collections-' . bin2hex(random_bytes(4));
+mkdir($readableFolder);
+expect_same('readable collections folder', migrate_folder_error($readableFolder) === null ? 'open' : 'closed', 'open');
+rmdir($readableFolder);
+expect_same('claim helper is gone', function_exists('claim_job_owner') ? 'yes' : 'no', 'no');
+expect_same('release helper is gone', function_exists('release_job_owner') ? 'yes' : 'no', 'no');
+
 exit($failed === 0 ? 0 : 1);

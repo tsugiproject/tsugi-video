@@ -22,7 +22,7 @@ $pointerNote = job_pointer_note($backCollection, job_keys_in_collection($id, $ba
 $canChange = job_change_allowed($job, $backCollection);
 if ($pointerNote === '' && !$canChange) {
     $pointerNote = $owner === null
-        ? 'Open this video from a collection to change the captions.'
+        ? 'This video has no owner yet. This page cannot change the captions.'
         : 'Owned by ' . $owner . '. This page cannot change the captions.';
 }
 $ready = $job['status'] === 'completed';

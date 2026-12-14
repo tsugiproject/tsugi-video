@@ -256,17 +256,8 @@ try {
             if ($job['status'] !== 'completed') {
                 throw new InvalidArgumentException('Captions can be added after the video is published');
             }
-            $acting = require_job_editor($job, $collection);
-            $claimed = claim_unowned_job($job, $acting);
-            $committed = false;
-            try {
-                return save_caption_track($matches[1], $language, $contents, $committed);
-            } catch (Throwable $error) {
-                if ($claimed && !$committed) {
-                    release_job_owner($matches[1], $acting);
-                }
-                throw $error;
-            }
+            require_job_editor($job, $collection);
+            return save_caption_track($matches[1], $language, $contents);
         });
         json_out(['track' => $track, 'tracks' => caption_tracks($matches[1])]);
     }
@@ -280,18 +271,9 @@ try {
             if ($job === null || !job_is_visible($job)) {
                 throw new InvalidArgumentException('Not found');
             }
-            $acting = require_job_editor($job, $collection);
+            require_job_editor($job, $collection);
             caption_track_target($matches[1], $matches[2]);
-            $claimed = claim_unowned_job($job, $acting);
-            $committed = false;
-            try {
-                delete_caption_track($matches[1], $matches[2], $committed);
-            } catch (Throwable $error) {
-                if ($claimed && !$committed) {
-                    release_job_owner($matches[1], $acting);
-                }
-                throw $error;
-            }
+            delete_caption_track($matches[1], $matches[2]);
         });
         json_out(['deleted' => $matches[2], 'tracks' => caption_tracks($matches[1])]);
     }
@@ -387,25 +369,14 @@ try {
             if ($job['status'] === 'processing') {
                 throw new ConflictException('Cannot delete a job while it is processing');
             }
-            $acting = '';
-            $claimed = false;
             try {
-                $acting = require_job_editor($job, $collection);
-                $claimed = claim_unowned_job($job, $acting);
+                require_job_editor($job, $collection);
             } catch (InvalidArgumentException $error) {
                 if (!actor_is_super()) {
                     throw $error;
                 }
             }
-            $started = false;
-            try {
-                delete_job($job, $started);
-            } catch (Throwable $error) {
-                if ($claimed && !$started) {
-                    release_job_owner($matches[1], $acting);
-                }
-                throw $error;
-            }
+            delete_job($job);
         });
         json_out(['deleted' => $matches[1]]);
     }
@@ -430,20 +401,7 @@ try {
                 if (!job_is_visible($current)) {
                     throw new InvalidArgumentException('Not found');
                 }
-                $acting = require_job_editor($current, $collection);
-                // A new owner publishes captions from the file the worker reads.
-                // Claim only when that file is present and in this collection.
-                if (job_owner_collection($current) === null) {
-                    $sourcePath = (string) ($current['source_path'] ?? '');
-                    $sourceSlug = collection_slug_of_stored_path($sourcePath);
-                    if ($sourceSlug !== null && strcasecmp($sourceSlug, $acting) !== 0) {
-                        throw new InvalidArgumentException('Source file is in ' . $sourceSlug);
-                    }
-                    if ($sourceSlug === null || !is_file($sourcePath)) {
-                        throw new InvalidArgumentException('Source file is not in ' . $acting);
-                    }
-                }
-                assert_job_update($current, $acting);
+                require_job_editor($current, $collection);
                 $statement = db()->prepare("UPDATE jobs SET status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='failed'");
                 $statement->execute([$matches[1]]);
                 if ($statement->rowCount() !== 1) {
