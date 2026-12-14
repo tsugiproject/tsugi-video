@@ -239,15 +239,54 @@ try {
             fail('Could not read upload');
         }
         visible_job($matches[1]);
-        $language = (string) ($_POST['language'] ?? 'en');
-        $track = save_caption_track($matches[1], $language, $contents);
+        $language = caption_language((string) ($_POST['language'] ?? 'en'));
+        caption_vtt_text($contents);
+        $collection = trim((string) ($_POST['collection'] ?? ''));
+        $track = with_job_lock(function () use ($matches, $language, $contents, $collection): array {
+            $job = job_by_id($matches[1]);
+            if ($job === null || !job_is_visible($job)) {
+                throw new InvalidArgumentException('Not found');
+            }
+            if ($job['status'] !== 'completed') {
+                throw new InvalidArgumentException('Captions can be added after the video is published');
+            }
+            $acting = require_job_editor($job, $collection);
+            $claimed = claim_unowned_job($job, $acting);
+            $committed = false;
+            try {
+                return save_caption_track($matches[1], $language, $contents, $committed);
+            } catch (Throwable $error) {
+                if ($claimed && !$committed) {
+                    release_job_owner($matches[1], $acting);
+                }
+                throw $error;
+            }
+        });
         json_out(['track' => $track, 'tracks' => caption_tracks($matches[1])]);
     }
 
     if ($method === 'DELETE' && preg_match('~^/jobs/([a-f0-9]{64})/captions/([a-z]{2,3})$~', $path, $matches)) {
         check_csrf();
         visible_job($matches[1]);
-        delete_caption_track($matches[1], $matches[2]);
+        $collection = posted_collection();
+        with_job_lock(function () use ($matches, $collection): void {
+            $job = job_by_id($matches[1]);
+            if ($job === null || !job_is_visible($job)) {
+                throw new InvalidArgumentException('Not found');
+            }
+            $acting = require_job_editor($job, $collection);
+            caption_track_target($matches[1], $matches[2]);
+            $claimed = claim_unowned_job($job, $acting);
+            $committed = false;
+            try {
+                delete_caption_track($matches[1], $matches[2], $committed);
+            } catch (Throwable $error) {
+                if ($claimed && !$committed) {
+                    release_job_owner($matches[1], $acting);
+                }
+                throw $error;
+            }
+        });
         json_out(['deleted' => $matches[2], 'tracks' => caption_tracks($matches[1])]);
     }
 
@@ -329,7 +368,39 @@ try {
         if ($job['status'] === 'processing') {
             fail('Cannot delete a job while it is processing', 409);
         }
-        delete_job($job);
+        require_media_mount();
+        if (realpath(pathof('storage')) === false) {
+            throw new RuntimeException('Storage directory is missing');
+        }
+        $collection = posted_collection();
+        with_job_lock(function () use ($matches, $collection): void {
+            $job = job_by_id($matches[1]);
+            if ($job === null || !job_is_visible($job)) {
+                throw new InvalidArgumentException('Not found');
+            }
+            if ($job['status'] === 'processing') {
+                throw new ConflictException('Cannot delete a job while it is processing');
+            }
+            $acting = '';
+            $claimed = false;
+            try {
+                $acting = require_job_editor($job, $collection);
+                $claimed = claim_unowned_job($job, $acting);
+            } catch (InvalidArgumentException $error) {
+                if (!actor_is_super()) {
+                    throw $error;
+                }
+            }
+            $started = false;
+            try {
+                delete_job($job, $started);
+            } catch (Throwable $error) {
+                if ($claimed && !$started) {
+                    release_job_owner($matches[1], $acting);
+                }
+                throw $error;
+            }
+        });
         json_out(['deleted' => $matches[1]]);
     }
 
@@ -340,8 +411,9 @@ try {
         if ($job['status'] !== 'failed') {
             fail('Only failed jobs can be retried', 409);
         }
-        with_job_lock(function () use ($matches): void {
-            db_atomic(function () use ($matches): void {
+        $collection = posted_collection();
+        with_job_lock(function () use ($matches, $collection): void {
+            db_atomic(function () use ($matches, $collection): void {
                 $current = job_by_id($matches[1]);
                 if ($current === null) {
                     throw new InvalidArgumentException('Not found');
@@ -349,8 +421,28 @@ try {
                 if ($current['status'] !== 'failed') {
                     throw new ConflictException('Only failed jobs can be retried');
                 }
-                $statement = db()->prepare("UPDATE jobs SET status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
+                if (!job_is_visible($current)) {
+                    throw new InvalidArgumentException('Not found');
+                }
+                $acting = require_job_editor($current, $collection);
+                // A new owner publishes captions from the file the worker reads.
+                // Claim only when that file is present and in this collection.
+                if (job_owner_collection($current) === null) {
+                    $sourcePath = (string) ($current['source_path'] ?? '');
+                    $sourceSlug = collection_slug_of_stored_path($sourcePath);
+                    if ($sourceSlug !== null && strcasecmp($sourceSlug, $acting) !== 0) {
+                        throw new InvalidArgumentException('Source file is in ' . $sourceSlug);
+                    }
+                    if ($sourceSlug === null || !is_file($sourcePath)) {
+                        throw new InvalidArgumentException('Source file is not in ' . $acting);
+                    }
+                }
+                assert_job_update($current, $acting);
+                $statement = db()->prepare("UPDATE jobs SET status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='failed'");
                 $statement->execute([$matches[1]]);
+                if ($statement->rowCount() !== 1) {
+                    throw new ConflictException('Only failed jobs can be retried');
+                }
             });
         });
         start_worker();
@@ -373,6 +465,27 @@ try {
 } catch (Throwable $error) {
     error_log($error);
     fail($error->getMessage(), 500);
+}
+
+function posted_collection(): string
+{
+    $posted = trim((string) ($_POST['collection'] ?? ''));
+    if ($posted !== '') {
+        return $posted;
+    }
+    $query = trim((string) ($_GET['collection'] ?? ''));
+    if ($query !== '') {
+        return $query;
+    }
+    $raw = file_get_contents('php://input');
+    if (!is_string($raw) || trim($raw) === '') {
+        return '';
+    }
+    $data = json_decode($raw, true);
+    if (!is_array($data)) {
+        return '';
+    }
+    return trim((string) ($data['collection'] ?? ''));
 }
 
 function visible_job(string $id): array

@@ -2,7 +2,9 @@
 declare(strict_types=1);
 
 // Hash the videos named by a folder's media.yaml and queue any SHA-256 this
-// server has not already queued or finished. Pass the folder. There is no default.
+// server has not already queued or finished. A changed captions file is copied
+// onto a finished video and that video is not encoded again. Pass the folder.
+// There is no default.
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
@@ -31,7 +33,14 @@ A matching WebVTT at captions/{same folders}/{same name}.vtt is the captions
 for that video. whisper/vtt is also read. Whisper is not run for it. The
 dashboard passes the selected collection folder.
 
-A run only reports what it would queue. Pass --enqueue to queue videos.
+A completed video is not encoded again. The scan keeps the SHA-256 of that
+captions file. When the file changes, the owning collection's new captions
+are copied onto the published video. Another collection can add its own key
+and cannot change the video. A job with no owner is claimed by the collection
+that updates it.
+
+A run only reports what it would queue or which captions it would copy.
+Pass --enqueue to queue videos and to copy changed captions.
 A file already under {storage}/collections is encoded from that path. A file
 outside collections, with a collection name, is copied to
 collections/{collection}/{relative path} and encoded from there.
@@ -431,7 +440,7 @@ function refuse_mismatched_collection(string $catalog, ?string $onlyCollection):
 }
 
 /**
- * @param array{queued:int,queued_status:int,processing:int,completed:int,failed:int,missing:int,mismatch:int,unsafe:int,skipped:int} $totals
+ * @param array{queued:int,queued_status:int,processing:int,completed:int,failed:int,missing:int,mismatch:int,unsafe:int,skipped:int,captions_copied:int,captions_same:int,owners_claimed:int} $totals
  */
 function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, array &$totals, int &$queuedNow, ?string $onlyCollection): bool
 {
@@ -615,6 +624,7 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         }
         $caption = find_prepared_caption($path, $courseDir);
         $captionName = prepared_caption_name($relative);
+        $captionHash = null;
         if ($caption !== null && $captionName !== null) {
             $courseReal = realpath($courseDir);
             $shown = $captionName;
@@ -622,9 +632,22 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                 $shown = substr($caption, strlen($courseReal) + 1);
             }
             out('      captions ' . $shown);
+            $captionRejected = false;
+            try {
+                $captionHash = caption_file_sha256($caption);
+            } catch (InvalidArgumentException $error) {
+                $captionRejected = true;
+                out('WARN  captions ' . $relative . ' ' . $error->getMessage());
+            }
+            if ($captionHash === null && !$captionRejected) {
+                out('WARN  could not hash captions  ' . $relative);
+            } elseif ($captionHash !== null) {
+                out('      caption ' . $captionHash);
+            }
             // A folder upload already stored this file beside the video. A scan of
             // a folder outside collections has to copy it in, or the worker cannot see it.
-            if (!$dry && $collection !== '' && !path_in_collections($caption)) {
+            // A file the size check rejected stays out, so it cannot replace a good sidecar.
+            if (!$dry && $captionHash !== null && $collection !== '' && !path_in_collections($caption)) {
                 place_collection_file($caption, $collection . '/' . $captionName);
             }
         } else {
@@ -635,32 +658,204 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
 
         $existing = job_by_id($hash);
         if ($existing) {
-            $status = (string) $existing['status'];
-            if ($status === 'queued' && !$dry) {
-                $statement = db()->prepare('UPDATE jobs SET title=?, original_name=? WHERE id=?');
-                $statement->execute([$title, $relative, $hash]);
-                store_caption_context($hash, $prompt, $rulesText);
-            }
-            if (!$dry && in_array($status, ['queued', 'processing', 'completed'], true)) {
-                store_job_description($hash, $description);
-                store_job_tags($hash, $tags);
-            }
-            if ($status === 'queued' || $status === 'processing' || $status === 'completed') {
-                if ($assign && !$dry) {
-                    $moved = assign_placement($hash, $collection, $key);
-                    if ($moved['replaced']) {
-                        out('place ' . $moved['collection'] . '/' . $moved['logical_key'] . ' now points at this video');
-                    }
+            // Same lock as a caption upload. Re-read after taking it, so this scan
+            // cannot write metadata for an owner a failed upload then clears.
+            $keepExisting = function () use (
+                $hash,
+                $dry,
+                $collection,
+                $path,
+                $title,
+                $relative,
+                $description,
+                $tags,
+                $prompt,
+                $rulesText,
+                $assign,
+                $key,
+                $caption,
+                $captionHash,
+                &$totals
+            ): void {
+                $existing = job_by_id($hash);
+                if ($existing === null) {
+                    out('WARN  job gone  ' . $relative);
+                    return;
                 }
-                $totals[$status === 'queued' ? 'queued_status' : $status]++;
-                out(($dry ? 'would keep' : 'keep') . '  ' . $status . '  ' . $hash . '  ' . $relative);
-                continue;
+                $status = (string) $existing['status'];
+                if ($status === 'queued' || $status === 'processing' || $status === 'completed') {
+                    $owner = job_owner_collection($existing);
+                    $mayUpdate = job_collection_may_update($existing, $collection);
+                    $otherChange = false;
+                    $sourceMoved = false;
+                    if ($mayUpdate && $status === 'completed' && $caption !== null && $captionHash !== null) {
+                        try {
+                            $prepared = caption_file_bytes($caption);
+                            if ($prepared === null) {
+                                throw new RuntimeException('Could not read prepared captions');
+                            }
+                            caption_vtt_text($prepared['raw']);
+                        } catch (InvalidArgumentException | RuntimeException $error) {
+                            out('WARN  captions ' . $relative . ' ' . $error->getMessage());
+                            $captionHash = null;
+                        }
+                    }
+                    if ($mayUpdate) {
+                        if ($assign) {
+                            $placed = db()->prepare('SELECT job_id FROM placements WHERE collection = ? AND logical_key = ?');
+                            $placed->execute([$collection, $key]);
+                            $placedJob = $placed->fetchColumn();
+                            $otherChange = !is_string($placedJob) || $placedJob !== $hash;
+                        }
+                        $nextDescription = trim($description);
+                        if ($nextDescription !== (job_description($existing) ?? '')) {
+                            $otherChange = true;
+                        }
+                        $nextTags = tag_list($tags);
+                        $nextTagText = $nextTags === [] ? '' : implode(', ', $nextTags);
+                        if ($nextTagText !== trim((string) ($existing['tags'] ?? ''))) {
+                            $otherChange = true;
+                        }
+                        if ($status === 'queued') {
+                            if ((string) $existing['title'] !== $title || (string) $existing['original_name'] !== $relative) {
+                                $otherChange = true;
+                            }
+                            $nextPrompt = trim((string) ($prompt ?? ''));
+                            $havePrompt = trim((string) ($existing['caption_prompt'] ?? ''));
+                            $nextRules = trim((string) ($rulesText ?? ''));
+                            $haveRules = trim((string) ($existing['caption_replacements'] ?? ''));
+                            if ($nextPrompt !== $havePrompt || $nextRules !== $haveRules) {
+                                $otherChange = true;
+                            }
+                            // The worker reads captions from the collection that holds source_path.
+                            // Point that at this collection's copy, or a claim would publish the other one.
+                            $sourceSlug = collection_slug_of_path($path);
+                            if ($sourceSlug !== null && strcasecmp($sourceSlug, $collection) === 0 && (string) $existing['source_path'] !== $path) {
+                                $again = hash_file('sha256', $path);
+                                if (!is_string($again) || $again !== $hash) {
+                                    if (!$dry) {
+                                        out('WARN  source left alone  ' . $relative . '  file changed');
+                                    }
+                                } else {
+                                    $sourceMoved = true;
+                                }
+                            }
+                        }
+                    }
+                    // A finished video is claimed only when this scan changes it.
+                    // An unchanged job stays unowned for the collection that does.
+                    $captionWillChange = false;
+                    if ($mayUpdate && $owner === null && $status === 'completed' && !$otherChange && $caption !== null && $captionHash !== null) {
+                        try {
+                            $captionWillChange = sync_prepared_captions($hash, $caption, job_caption_sha256($existing), false) === 'updated';
+                        } catch (InvalidArgumentException | RuntimeException $error) {
+                            out('WARN  captions ' . $relative . ' ' . $error->getMessage());
+                            $captionHash = null;
+                        }
+                    }
+                    $setOwner = false;
+                    if ($mayUpdate && $owner === null && $collection !== '' && $status === 'completed' && !$otherChange && !$captionWillChange) {
+                        $mayUpdate = false;
+                        $why = $caption !== null && $captionHash === null ? 'captions' : 'nothing to update';
+                        out('WARN  owner not claimed  ' . $relative . '  ' . $why);
+                    } elseif ($mayUpdate && $owner === null && $collection !== '') {
+                        if ($dry) {
+                            if (known_collection_slug($collection) !== null) {
+                                $totals['owners_claimed']++;
+                                out('would claim  ' . $collection . '  ' . $relative);
+                            } else {
+                                $mayUpdate = false;
+                                out('WARN  owner not claimed  ' . $relative);
+                            }
+                        } else {
+                            $claim = claim_job_owner_result($hash, $collection);
+                            if ($claim === 'lost') {
+                                $mayUpdate = false;
+                                $fresh = job_by_id($hash);
+                                $owner = $fresh === null ? null : job_owner_collection($fresh);
+                                if ($owner === null) {
+                                    out('WARN  owner not claimed  ' . $relative);
+                                }
+                            } else {
+                                $setOwner = $claim === 'set';
+                                $totals['owners_claimed']++;
+                                out('claim  ' . $collection . '  ' . $relative);
+                            }
+                        }
+                    }
+                    if ($mayUpdate && !$dry) {
+                        if ($status === 'queued') {
+                            $statement = db()->prepare('UPDATE jobs SET title=?, original_name=? WHERE id=? AND status=\'queued\'');
+                            $statement->execute([$title, $relative, $hash]);
+                            // Status is in the UPDATE so a worker that already claimed the job keeps its file.
+                            if ($sourceMoved) {
+                                $size = filesize($path);
+                                $statement = db()->prepare('UPDATE jobs SET source_path=?, source_bytes=? WHERE id=? AND status=\'queued\'');
+                                $statement->execute([$path, $size === false ? null : $size, $hash]);
+                                if ($statement->rowCount() === 1) {
+                                    out('source  ' . $collection . '  ' . $relative);
+                                } else {
+                                    out('WARN  source left alone  ' . $relative . '  job is no longer queued');
+                                    $sourceMoved = false;
+                                }
+                            }
+                            store_caption_context($hash, $prompt, $rulesText);
+                        }
+                        store_job_description($hash, $description);
+                        store_job_tags($hash, $tags);
+                    }
+                    if ($assign && !$dry) {
+                        $moved = assign_placement($hash, $collection, $key);
+                        if ($moved['replaced']) {
+                            out('place ' . $moved['collection'] . '/' . $moved['logical_key'] . ' now points at this video');
+                        }
+                    }
+                    $totals[$status === 'queued' ? 'queued_status' : $status]++;
+                    out(($dry ? 'would keep' : 'keep') . '  ' . $status . '  ' . $hash . '  ' . $relative);
+                    if (!$mayUpdate && $owner !== null) {
+                        out('owned by ' . $owner . '  ' . $relative);
+                    }
+                    if ($status === 'completed' && $caption !== null && $captionHash !== null) {
+                        $captionAction = '';
+                        if ($mayUpdate) {
+                            $captionCommitted = false;
+                            try {
+                                $captionAction = sync_prepared_captions($hash, $caption, job_caption_sha256($existing), !$dry, $captionCommitted);
+                            } catch (InvalidArgumentException | RuntimeException $error) {
+                                out('WARN  captions ' . $relative . ' ' . $error->getMessage());
+                                if ($setOwner && !$otherChange && !$captionCommitted) {
+                                    release_job_owner($hash, $collection);
+                                    $totals['owners_claimed'] = max(0, $totals['owners_claimed'] - 1);
+                                    out('WARN  owner released  ' . $relative . '  captions');
+                                }
+                            }
+                        } elseif ($owner === null && $collection === '') {
+                            out('WARN  captions left alone  ' . $relative . '  no collection');
+                        }
+                        if ($captionAction === 'updated') {
+                            $totals['captions_copied']++;
+                            out(($dry ? 'would copy captions' : 'copy captions') . '  ' . $relative);
+                        } elseif ($captionAction === 'same') {
+                            $totals['captions_same']++;
+                        }
+                    }
+                    return;
+                }
+                if ($status === 'failed') {
+                    $totals['failed']++;
+                    out('skip  failed  ' . $hash . '  ' . $relative);
+                }
+            };
+            if ($dry) {
+                $keepExisting();
+            } else {
+                try {
+                    with_job_lock($keepExisting);
+                } catch (ConflictException $error) {
+                    out('WARN  job busy  ' . $relative . '  ' . $error->getMessage());
+                }
             }
-            if ($status === 'failed') {
-                $totals['failed']++;
-                out('skip  failed  ' . $hash . '  ' . $relative);
-                continue;
-            }
+            continue;
         }
 
         if (!$place && collection_slug_of_path($path) === null) {
@@ -678,15 +873,17 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         }
 
         $collectionsRel = $place ? $collection . '/' . $relative : null;
-        $queuedJob = enqueue_job_row($path, $relative, $title, true, $collectionsRel, $assign ? $collection : '', $assign ? $key : '');
+        $queuedJob = enqueue_job_row($path, $relative, $title, true, $collectionsRel, $collection, $assign ? $key : '');
         $job = $queuedJob['job'];
-        store_job_description((string) $job['id'], $description);
-        store_job_tags((string) $job['id'], $tags);
+        if (job_owner_collection($job) !== null && job_collection_may_update($job, $collection)) {
+            store_job_description((string) $job['id'], $description);
+            store_job_tags((string) $job['id'], $tags);
+        }
         $moved = $queuedJob['placement'];
         if ($moved !== null && $moved['replaced']) {
             out('place ' . $moved['collection'] . '/' . $moved['logical_key'] . ' now points at this video');
         }
-        if ((string) $job['status'] === 'queued') {
+        if ((string) $job['status'] === 'queued' && job_owner_collection($job) !== null && job_collection_may_update($job, $collection)) {
             store_caption_context((string) $job['id'], $prompt, $rulesText);
             $queuedNow++;
             $totals['queued']++;
@@ -696,6 +893,10 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         }
         $totals[(string) $job['status'] === 'completed' ? 'completed' : 'queued_status']++;
         out('keep  ' . $job['status'] . '  ' . $job['id'] . '  ' . $relative);
+        $keptOwner = job_owner_collection($job);
+        if ($keptOwner !== null && !job_collection_may_update($job, $collection)) {
+            out('owned by ' . $keptOwner . '  ' . $relative);
+        }
     }
     return false;
 }
@@ -752,6 +953,9 @@ try {
         'mismatch' => 0,
         'unsafe' => 0,
         'skipped' => 0,
+        'captions_copied' => 0,
+        'captions_same' => 0,
+        'owners_claimed' => 0,
     ];
     $stopped = false;
     foreach ($catalogs as $catalog) {
@@ -769,6 +973,11 @@ try {
     out('Failed, left alone: ' . $totals['failed']);
     out('Missing files: ' . $totals['missing']);
     out('SHA-256 mismatches: ' . $totals['mismatch']);
+    out(($dry ? 'Would copy captions: ' : 'Captions copied: ') . $totals['captions_copied']);
+    out('Captions unchanged: ' . $totals['captions_same']);
+    if ($totals['owners_claimed'] > 0) {
+        out(($dry ? 'Would claim: ' : 'Owners claimed: ') . $totals['owners_claimed']);
+    }
     if ($totals['unsafe'] > 0) {
         out('Unsafe paths: ' . $totals['unsafe']);
     }

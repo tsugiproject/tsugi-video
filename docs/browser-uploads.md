@@ -2,7 +2,7 @@
 
 The Bulk Upload tab can take a folder from the browser and store it in the collection that is already selected. That folder is `{storage}/collections/{collection}/`. There is no separate inbox directory. The name of the folder you drop is not stored. The folders inside it are. Before any bytes are sent, a file whose path is already in that folder at the same length is left out. A file of 2MB or smaller is also compared by SHA-256, and different contents are sent. That includes `media.yaml`. Upload everything without checking sends those files too. A file that is sent replaces the one at that path only after the upload finishes. A different length is a different file, so it is sent and replaces what was there. Files that are in the collection but not in this drop are left alone.
 
-Nothing is encoded by the upload. Process media.yaml hashes each video and leaves a video that already has a job alone. Uploading the same video again is fine. Encoding it again is not.
+Nothing is encoded by the upload. Process media.yaml hashes each video and does not encode a video that already has a job. A changed captions file is copied onto the finished video. Uploading the same video again is fine. Encoding it again is not.
 
 Partial uploads live in `{storage}/tus-staging`, next to `collections` and not inside it. The scanner does not read that directory. A finished file is renamed into the collection. Staging is on the same disk as the collection so that rename does not become a copy. On the production host that disk is the EFS mount. Do not point staging at the root disk while collections are on EFS.
 

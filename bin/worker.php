@@ -325,6 +325,7 @@ try {
         throw new RuntimeException('Could not write master playlist');
     }
 
+    $preparedHash = null;
     if ((int) $job['captions'] === 1 && (bool) cfg()['captions']['enabled']) {
         $prepared = null;
         $slug = collection_slug_of_path($job['source_path']);
@@ -342,10 +343,13 @@ try {
                 $shown = substr($prepared, strlen($collectionRoot) + 1);
             }
             logmsg('Using prepared captions ' . $shown);
-            $raw = file_get_contents($prepared);
-            if (!is_string($raw)) {
+            $captionFile = caption_file_bytes($prepared);
+            if ($captionFile === null) {
                 throw new RuntimeException('Could not read prepared captions');
             }
+            $preparedHash = $captionFile['sha256'];
+            $raw = $captionFile['raw'];
+            logmsg('Caption SHA-256 ' . $preparedHash);
             try {
                 $text = caption_vtt_text($raw);
             } catch (InvalidArgumentException $error) {
@@ -409,8 +413,9 @@ try {
     // Apache only exposes /media. The finished staging tree is renamed into place on this volume.
     publish_staged($work, $final);
 
-    $statement = db()->prepare("UPDATE jobs SET status='completed', stage='completed', progress=100, finished_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?");
-    $statement->execute([$id]);
+    $wroteCaptions = is_file($final . '/captions.vtt') ? 1 : 0;
+    $statement = db()->prepare("UPDATE jobs SET status='completed', stage='completed', progress=100, caption_sha256=?, captions_update_at=CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END, finished_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?");
+    $statement->execute([$preparedHash, $wroteCaptions, $id]);
     logmsg('Completed in ' . format_elapsed(time() - $runStarted));
     echo "Completed $id\n";
 } catch (Throwable $error) {
