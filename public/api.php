@@ -421,7 +421,19 @@ try {
                 if ($current['status'] !== 'failed') {
                     throw new ConflictException('Only failed jobs can be retried');
                 }
-                assert_job_update($current, $collection);
+                if (!job_is_visible($current)) {
+                    throw new InvalidArgumentException('Not found');
+                }
+                $acting = require_job_editor($current, $collection);
+                // A new owner would publish captions from the file the worker reads.
+                // Leave the job unowned when that file is in another collection.
+                if (job_owner_collection($current) === null) {
+                    $sourceSlug = collection_slug_of_path((string) ($current['source_path'] ?? ''));
+                    if ($sourceSlug !== null && strcasecmp($sourceSlug, $acting) !== 0) {
+                        throw new InvalidArgumentException('Source file is in ' . $sourceSlug);
+                    }
+                }
+                assert_job_update($current, $acting);
                 $statement = db()->prepare("UPDATE jobs SET status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='failed'");
                 $statement->execute([$matches[1]]);
                 if ($statement->rowCount() !== 1) {

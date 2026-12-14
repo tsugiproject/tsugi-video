@@ -2828,14 +2828,17 @@ function published_caption_text_matches(string $id, string $text): bool
 }
 
 // A finished video stays encoded. A captions file whose hash is not the one
-// stored on the job is copied onto the published video. The first time, a
+// stored on the job is copied onto the published video. A matching hash still
+// republishes when the published track is different text. The first time, a
 // file that is already that track is only recorded.
 // $apply false reports without writing.
+// $committed is set once the published file is in place.
 /**
  * @return 'same'|'updated'
  */
-function sync_prepared_captions(string $id, string $path, ?string $storedHash, bool $apply): string
+function sync_prepared_captions(string $id, string $path, ?string $storedHash, bool $apply, bool &$committed = false): string
 {
+    $committed = false;
     $file = caption_file_bytes($path);
     if ($file === null) {
         throw new RuntimeException('Could not read prepared captions');
@@ -2843,15 +2846,16 @@ function sync_prepared_captions(string $id, string $path, ?string $storedHash, b
     $hash = $file['sha256'];
     $raw = $file['raw'];
     $stored = strtolower(trim((string) $storedHash));
-    if ($stored === $hash) {
-        $media = content_dir('media', $id);
-        $track = $media . '/' . caption_track_file('en');
-        // A dry-run with the media volume unmounted cannot see the track.
-        if (is_file($track) || (!$apply && !is_dir($media))) {
-            return 'same';
-        }
+    $media = content_dir('media', $id);
+    $track = $media . '/' . caption_track_file('en');
+    // A dry-run with the media volume unmounted cannot see the track.
+    if ($stored === $hash && !$apply && !is_dir($media)) {
+        return 'same';
     }
     $text = caption_vtt_text($raw);
+    if ($stored === $hash && is_file($track) && published_caption_text_matches($id, $text)) {
+        return 'same';
+    }
     if ($stored === '' && published_caption_text_matches($id, $text)) {
         if ($apply) {
             store_caption_sha256($id, $hash);
@@ -2861,7 +2865,7 @@ function sync_prepared_captions(string $id, string $path, ?string $storedHash, b
     if (!$apply) {
         return 'updated';
     }
-    save_caption_track($id, 'en', $text);
+    save_caption_track($id, 'en', $text, $committed);
     store_caption_sha256($id, $hash);
     return 'updated';
 }
