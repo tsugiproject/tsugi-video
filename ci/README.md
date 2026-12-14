@@ -13,7 +13,7 @@ composer phpstan
 
 `composer test` runs PHPUnit. The suite needs MySQL. It creates `tsugi_video_test` on the server named in `config.php` when that account is allowed to, and it does not open the database named there. Each test rolls its rows back.
 
-Set `VIDEO_TEST_MYSQL_DSN`, `VIDEO_TEST_MYSQL_USER`, and `VIDEO_TEST_MYSQL_PASSWORD` to use a different server. The database name has to contain `_test`.
+Set `VIDEO_TEST_MYSQL_DSN`, `VIDEO_TEST_MYSQL_USER`, and `VIDEO_TEST_MYSQL_PASSWORD` to use a different server. That DSN has to name `tsugi_video_test` and no other database. A database whose name merely contains `_test` is left alone.
 
 ## What CI runs
 

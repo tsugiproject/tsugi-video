@@ -71,45 +71,37 @@ abstract class SchemaCase extends \PHPUnit\Framework\TestCase
      */
     protected function testMysql(): ?array
     {
-        $dsn = getenv('VIDEO_TEST_MYSQL_DSN');
-        if (is_string($dsn) && $dsn !== '') {
-            $user = getenv('VIDEO_TEST_MYSQL_USER');
-            $password = getenv('VIDEO_TEST_MYSQL_PASSWORD');
-            return [
-                'dsn' => $dsn,
-                'user' => is_string($user) && $user !== '' ? $user : 'tsugi_video',
-                'password' => is_string($password) ? $password : '',
-            ];
+        try {
+            $application = $this->applicationMysql();
+            $fromEnv = getenv('VIDEO_TEST_MYSQL_DSN');
+            if (is_string($fromEnv) && $fromEnv !== '') {
+                $user = getenv('VIDEO_TEST_MYSQL_USER');
+                $password = getenv('VIDEO_TEST_MYSQL_PASSWORD');
+                $mysql = [
+                    'dsn' => $fromEnv,
+                    'user' => is_string($user) && $user !== '' ? $user : 'tsugi_video',
+                    'password' => is_string($password) ? $password : '',
+                ];
+            } elseif ($application === null) {
+                return null;
+            } else {
+                $mysql = [
+                    'dsn' => video_test_dsn($application['dsn']),
+                    'user' => $application['user'],
+                    'password' => $application['password'],
+                ];
+            }
+            $target = video_test_database_name($mysql['dsn']);
+            if ($target !== 'tsugi_video_test') {
+                throw new InvalidArgumentException('Tests only open the database tsugi_video_test.');
+            }
+            if ($application !== null && video_test_database_name($application['dsn']) === $target) {
+                throw new InvalidArgumentException('Refusing to run tests against the database named in config.php.');
+            }
+            return $mysql;
+        } catch (InvalidArgumentException $error) {
+            $this->markTestSkipped($error->getMessage());
         }
-        $path = dirname(__DIR__) . '/config.php';
-        if (!is_file($path)) {
-            return null;
-        }
-        $config = require $path;
-        $mysql = is_array($config) ? ($config['mysql'] ?? null) : null;
-        if (!is_array($mysql) || !is_string($mysql['dsn'] ?? null) || !isset($mysql['user'], $mysql['password'])) {
-            return null;
-        }
-        return [
-            'dsn' => $this->testDsn($mysql['dsn']),
-            'user' => $mysql['user'],
-            'password' => $mysql['password'],
-        ];
-    }
-
-    protected function testDsn(string $dsn): string
-    {
-        if (!preg_match('/dbname=([^;]+)/', $dsn, $matches)) {
-            $this->markTestSkipped('MySQL DSN has no database name.');
-        }
-        if (str_contains($matches[1], '_test')) {
-            return $dsn;
-        }
-        $test = preg_replace('/dbname=[^;]+/', 'dbname=tsugi_video_test', $dsn, 1, $count);
-        if (!is_string($test) || $count !== 1) {
-            $this->markTestSkipped('MySQL DSN has no database name.');
-        }
-        return $test;
     }
 
     /**
@@ -117,8 +109,8 @@ abstract class SchemaCase extends \PHPUnit\Framework\TestCase
      */
     protected function ensureDatabase(array $mysql): void
     {
-        $name = $this->databaseName($mysql['dsn']);
-        $server = preg_replace('/dbname=[^;]*;?/', '', $mysql['dsn']);
+        $name = video_test_database_name($mysql['dsn']);
+        $server = preg_replace('/dbname=[^;]*;?/', '', $mysql['dsn'], 1);
         if (!is_string($server) || !str_starts_with($server, 'mysql:')) {
             $this->markTestSkipped('MySQL DSN could not be opened without a database name.');
         }
@@ -134,16 +126,21 @@ abstract class SchemaCase extends \PHPUnit\Framework\TestCase
         }
     }
 
-    protected function databaseName(string $dsn): string
+    /**
+     * @return array{dsn:string,user:mixed,password:mixed}|null
+     */
+    protected function applicationMysql(): ?array
     {
-        if (!preg_match('/dbname=([^;]+)/', $dsn, $matches)) {
-            $this->markTestSkipped('MySQL DSN has no database name.');
+        $path = dirname(__DIR__) . '/config.php';
+        if (!is_file($path)) {
+            return null;
         }
-        $name = $matches[1];
-        if (!preg_match('/^[A-Za-z0-9_]+$/', $name) || !str_contains($name, '_test')) {
-            $this->markTestSkipped('Refusing a database whose name does not contain _test.');
+        $config = require $path;
+        $mysql = is_array($config) ? ($config['mysql'] ?? null) : null;
+        if (!is_array($mysql) || !is_string($mysql['dsn'] ?? null) || !isset($mysql['user'], $mysql['password'])) {
+            return null;
         }
-        return $name;
+        return $mysql;
     }
 
     protected function buildFixture(): void
@@ -185,4 +182,34 @@ abstract class SchemaCase extends \PHPUnit\Framework\TestCase
             'wroteFile' => false,
         ];
     }
+}
+
+// The one database the suite may open. A name that merely contains "_test"
+// is still the application database.
+function video_test_database_name(string $dsn): string
+{
+    $count = preg_match_all('/dbname=([^;]*)/', $dsn, $matches);
+    if ($count !== 1) {
+        throw new InvalidArgumentException($count === 0
+            ? 'MySQL DSN has no database name.'
+            : 'MySQL DSN must name only one database.');
+    }
+    $name = $matches[1][0];
+    if (!preg_match('/^[A-Za-z0-9_]+$/', $name)) {
+        throw new InvalidArgumentException('MySQL DSN database name is not a plain identifier.');
+    }
+    return $name;
+}
+
+// config.php keeps its own database. Tests always use tsugi_video_test on that server.
+function video_test_dsn(string $dsn): string
+{
+    if (video_test_database_name($dsn) === 'tsugi_video_test') {
+        throw new InvalidArgumentException('config.php names tsugi_video_test. Tests will not open that database.');
+    }
+    $test = preg_replace('/dbname=[^;]*/', 'dbname=tsugi_video_test', $dsn, 1);
+    if (!is_string($test)) {
+        throw new InvalidArgumentException('MySQL DSN has no database name.');
+    }
+    return $test;
 }
