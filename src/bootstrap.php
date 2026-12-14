@@ -3972,8 +3972,9 @@ function update_job(string $id, string $status, string $stage, float $percent, ?
 // A collection file that vanishes does not come through this function, so the
 // published video stays until someone deletes the job on purpose.
 // The caller must refuse a job that is still processing.
-function delete_job(array $job): void
+function delete_job(array $job, bool &$started = false): void
 {
+    $started = false;
     $id = (string) $job['id'];
     if (!is_content_id($id)) {
         throw new InvalidArgumentException('Invalid id');
@@ -3983,6 +3984,7 @@ function delete_job(array $job): void
     if ($storage === false) {
         throw new RuntimeException('Storage directory is missing');
     }
+    $started = true;
     foreach (['work', 'media'] as $kind) {
         remove_job_dir($storage, $kind, $id);
         $previous = dirname(content_dir($kind, $id)) . '/' . $id . '.previous';

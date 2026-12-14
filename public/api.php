@@ -368,14 +368,39 @@ try {
         if ($job['status'] === 'processing') {
             fail('Cannot delete a job while it is processing', 409);
         }
-        try {
-            assert_job_update($job, posted_collection());
-        } catch (InvalidArgumentException $error) {
-            if (!actor_is_super()) {
+        require_media_mount();
+        if (realpath(pathof('storage')) === false) {
+            throw new RuntimeException('Storage directory is missing');
+        }
+        $collection = posted_collection();
+        with_job_lock(function () use ($matches, $collection): void {
+            $job = job_by_id($matches[1]);
+            if ($job === null || !job_is_visible($job)) {
+                throw new InvalidArgumentException('Not found');
+            }
+            if ($job['status'] === 'processing') {
+                throw new ConflictException('Cannot delete a job while it is processing');
+            }
+            $acting = '';
+            $claimed = false;
+            try {
+                $acting = require_job_editor($job, $collection);
+                $claimed = claim_unowned_job($job, $acting);
+            } catch (InvalidArgumentException $error) {
+                if (!actor_is_super()) {
+                    throw $error;
+                }
+            }
+            $started = false;
+            try {
+                delete_job($job, $started);
+            } catch (Throwable $error) {
+                if ($claimed && !$started) {
+                    release_job_owner($matches[1], $acting);
+                }
                 throw $error;
             }
-        }
-        delete_job($job);
+        });
         json_out(['deleted' => $matches[1]]);
     }
 
@@ -386,9 +411,9 @@ try {
         if ($job['status'] !== 'failed') {
             fail('Only failed jobs can be retried', 409);
         }
-        assert_job_update($job, posted_collection());
-        with_job_lock(function () use ($matches): void {
-            db_atomic(function () use ($matches): void {
+        $collection = posted_collection();
+        with_job_lock(function () use ($matches, $collection): void {
+            db_atomic(function () use ($matches, $collection): void {
                 $current = job_by_id($matches[1]);
                 if ($current === null) {
                     throw new InvalidArgumentException('Not found');
@@ -396,8 +421,12 @@ try {
                 if ($current['status'] !== 'failed') {
                     throw new ConflictException('Only failed jobs can be retried');
                 }
-                $statement = db()->prepare("UPDATE jobs SET status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
+                assert_job_update($current, $collection);
+                $statement = db()->prepare("UPDATE jobs SET status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='failed'");
                 $statement->execute([$matches[1]]);
+                if ($statement->rowCount() !== 1) {
+                    throw new ConflictException('Only failed jobs can be retried');
+                }
             });
         });
         start_worker();
