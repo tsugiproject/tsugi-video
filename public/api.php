@@ -238,39 +238,55 @@ try {
         if (!is_string($contents)) {
             fail('Could not read upload');
         }
-        $job = visible_job($matches[1]);
-        $acting = require_job_editor($job, trim((string) ($_POST['collection'] ?? '')));
+        visible_job($matches[1]);
         $language = caption_language((string) ($_POST['language'] ?? 'en'));
         caption_vtt_text($contents);
-        if ($job['status'] !== 'completed') {
-            throw new InvalidArgumentException('Captions can be added after the video is published');
-        }
-        $claimed = claim_unowned_job($job, $acting);
-        try {
-            $track = save_caption_track($matches[1], $language, $contents);
-        } catch (Throwable $error) {
-            if ($claimed) {
-                release_job_owner($matches[1], $acting);
+        $collection = trim((string) ($_POST['collection'] ?? ''));
+        $track = with_job_lock(function () use ($matches, $language, $contents, $collection): array {
+            $job = job_by_id($matches[1]);
+            if ($job === null || !job_is_visible($job)) {
+                throw new InvalidArgumentException('Not found');
             }
-            throw $error;
-        }
+            if ($job['status'] !== 'completed') {
+                throw new InvalidArgumentException('Captions can be added after the video is published');
+            }
+            $acting = require_job_editor($job, $collection);
+            $claimed = claim_unowned_job($job, $acting);
+            $committed = false;
+            try {
+                return save_caption_track($matches[1], $language, $contents, $committed);
+            } catch (Throwable $error) {
+                if ($claimed && !$committed) {
+                    release_job_owner($matches[1], $acting);
+                }
+                throw $error;
+            }
+        });
         json_out(['track' => $track, 'tracks' => caption_tracks($matches[1])]);
     }
 
     if ($method === 'DELETE' && preg_match('~^/jobs/([a-f0-9]{64})/captions/([a-z]{2,3})$~', $path, $matches)) {
         check_csrf();
-        $job = visible_job($matches[1]);
-        $acting = require_job_editor($job, posted_collection());
-        caption_track_target($matches[1], $matches[2]);
-        $claimed = claim_unowned_job($job, $acting);
-        try {
-            delete_caption_track($matches[1], $matches[2]);
-        } catch (Throwable $error) {
-            if ($claimed) {
-                release_job_owner($matches[1], $acting);
+        visible_job($matches[1]);
+        $collection = posted_collection();
+        with_job_lock(function () use ($matches, $collection): void {
+            $job = job_by_id($matches[1]);
+            if ($job === null || !job_is_visible($job)) {
+                throw new InvalidArgumentException('Not found');
             }
-            throw $error;
-        }
+            $acting = require_job_editor($job, $collection);
+            caption_track_target($matches[1], $matches[2]);
+            $claimed = claim_unowned_job($job, $acting);
+            $committed = false;
+            try {
+                delete_caption_track($matches[1], $matches[2], $committed);
+            } catch (Throwable $error) {
+                if ($claimed && !$committed) {
+                    release_job_owner($matches[1], $acting);
+                }
+                throw $error;
+            }
+        });
         json_out(['deleted' => $matches[2], 'tracks' => caption_tracks($matches[1])]);
     }
 

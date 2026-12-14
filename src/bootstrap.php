@@ -2484,8 +2484,10 @@ function caption_vtt_text(string $contents): string
 }
 
 // Replace one published track. English overwrites captions.vtt from Whisper.
-function save_caption_track(string $id, string $language, string $contents): array
+// $committed is set once the published file is in place, before the job row is touched.
+function save_caption_track(string $id, string $language, string $contents, bool &$committed = false): array
 {
+    $committed = false;
     if (!is_content_id($id)) {
         throw new InvalidArgumentException('Invalid content id');
     }
@@ -2513,6 +2515,7 @@ function save_caption_track(string $id, string $language, string $contents): arr
         @unlink($partial);
         throw new RuntimeException('Could not publish captions');
     }
+    $committed = true;
     note_captions_updated($id);
     return caption_track_info($language);
 }
@@ -2598,18 +2601,34 @@ function job_collection_may_update(array $job, string $collection): bool
     return $owner === null || strcasecmp($owner, $collection) === 0;
 }
 
-// Set the owner only while it is still null. True when this collection owns it after that.
-function claim_job_owner(string $id, string $collection): bool
+// Set the owner only while it is still null.
+// set: this call wrote it. held: this collection already owned it. lost: it does not.
+/**
+ * @return 'set'|'held'|'lost'
+ */
+function claim_job_owner_result(string $id, string $collection): string
 {
     $slug = known_collection_slug($collection);
     if ($slug === null || !is_content_id($id)) {
-        return false;
+        return 'lost';
     }
     $statement = db()->prepare('UPDATE jobs SET owner_collection=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND owner_collection IS NULL');
     $statement->execute([$slug, $id]);
+    if ($statement->rowCount() === 1) {
+        return 'set';
+    }
     $fresh = job_by_id($id);
     $owner = $fresh === null ? null : job_owner_collection($fresh);
-    return $owner !== null && strcasecmp($owner, $slug) === 0;
+    if ($owner !== null && strcasecmp($owner, $slug) === 0) {
+        return 'held';
+    }
+    return 'lost';
+}
+
+// True when this collection owns the job after the attempt, including when it already did.
+function claim_job_owner(string $id, string $collection): bool
+{
+    return claim_job_owner_result($id, $collection) !== 'lost';
 }
 
 // The collection a browser or API write is acting as. An empty name uses the
@@ -2674,7 +2693,8 @@ function require_job_editor(array $job, string $collection): string
     return $acting;
 }
 
-// Claim a null owner. True when this call was the one that set it.
+// Claim a null owner. True only when this call wrote the owner.
+// Already owned by this collection is false, so a later failure does not clear it.
 /**
  * @param array<string, mixed> $job
  */
@@ -2683,14 +2703,18 @@ function claim_unowned_job(array $job, string $acting): bool
     if (job_owner_collection($job) !== null) {
         return false;
     }
-    if (!claim_job_owner((string) $job['id'], $acting)) {
-        $fresh = job_by_id((string) $job['id']);
-        $owner = $fresh === null ? null : job_owner_collection($fresh);
-        throw new InvalidArgumentException($owner === null
-            ? 'Open this video from a collection to change it'
-            : 'Owned by ' . $owner);
+    $result = claim_job_owner_result((string) $job['id'], $acting);
+    if ($result === 'set') {
+        return true;
     }
-    return true;
+    if ($result === 'held') {
+        return false;
+    }
+    $fresh = job_by_id((string) $job['id']);
+    $owner = $fresh === null ? null : job_owner_collection($fresh);
+    throw new InvalidArgumentException($owner === null
+        ? 'Open this video from a collection to change it'
+        : 'Owned by ' . $owner);
 }
 
 // Drop an owner this request just set, after the change itself failed.
@@ -2869,12 +2893,14 @@ function caption_track_target(string $id, string $language): string
     return $real;
 }
 
-function delete_caption_track(string $id, string $language): void
+function delete_caption_track(string $id, string $language, bool &$committed = false): void
 {
+    $committed = false;
     $real = caption_track_target($id, $language);
     if (!unlink($real)) {
         throw new RuntimeException('Could not remove captions');
     }
+    $committed = true;
     note_captions_updated($id);
 }
 

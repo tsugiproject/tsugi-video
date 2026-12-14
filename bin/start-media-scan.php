@@ -690,10 +690,15 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                         // Point that at this collection's copy, or a claim would publish the other one.
                         $sourceSlug = collection_slug_of_path($path);
                         if ($sourceSlug !== null && strcasecmp($sourceSlug, $collection) === 0 && (string) $existing['source_path'] !== $path) {
-                            $size = filesize($path);
-                            $statement = db()->prepare('UPDATE jobs SET source_path=?, source_bytes=? WHERE id=?');
-                            $statement->execute([$path, $size === false ? null : $size, $hash]);
-                            out('source  ' . $collection . '  ' . $relative);
+                            $again = hash_file('sha256', $path);
+                            if (!is_string($again) || $again !== $hash) {
+                                out('WARN  source left alone  ' . $relative . '  file changed');
+                            } else {
+                                $size = filesize($path);
+                                $statement = db()->prepare('UPDATE jobs SET source_path=?, source_bytes=? WHERE id=?');
+                                $statement->execute([$path, $size === false ? null : $size, $hash]);
+                                out('source  ' . $collection . '  ' . $relative);
+                            }
                         }
                         store_caption_context($hash, $prompt, $rulesText);
                     }
