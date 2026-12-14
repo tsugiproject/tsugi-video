@@ -693,10 +693,16 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                     }
                 };
                 if ($status === 'failed') {
-                    if ($assign && !$dry) {
-                        $moved = assign_placement($hash, $collection, $key);
-                        if ($moved['replaced']) {
-                            out('place ' . $moved['collection'] . '/' . $moved['logical_key'] . ' now points at this video');
+                    // A free key can point at this video. A key that already names another video stays there.
+                    if ($assign) {
+                        $placed = placement_job($collection, $key);
+                        $placedId = is_array($placed) ? (string) ($placed['id'] ?? '') : '';
+                        if ($placedId !== '' && $placedId !== $hash) {
+                            $placedCollection = (string) ($placed['collection'] ?? $collection);
+                            $placedKey = (string) ($placed['logical_key'] ?? $key);
+                            out('WARN  left ' . $placedCollection . '/' . $placedKey . ' pointing at the existing video  ' . $relative);
+                        } elseif ($placedId === '' && !$dry) {
+                            assign_placement($hash, $collection, $key);
                         }
                     }
                     $totals['failed']++;

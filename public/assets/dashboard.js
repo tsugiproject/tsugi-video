@@ -50,7 +50,8 @@ function suggest(input, source){
  });
  input.addEventListener('blur',()=>{closeTimer=setTimeout(close,150);});
 }
-const collectionField=document.querySelector('[name=collection]');
+// Only the collection bar reloads the page. The owner choice on Migrate uses the same field name.
+const collectionField=document.querySelector('.collection-bar [name=collection]');
 if(collectionField&&collectionField.tagName==='INPUT'){
  suggest(collectionField,async q=>{
   const r=await fetch(api('/api/collections?q='+encodeURIComponent(q)),{cache:'no-store'});
@@ -60,7 +61,7 @@ if(collectionField&&collectionField.tagName==='INPUT'){
  });
 }
 async function logicalKeys(q){
- const collection=document.querySelector('[name=collection]').value.trim();
+ const collection=collectionField?collectionField.value.trim():'';
  if(!collection)return [];
  const r=await fetch(api('/api/keys?collection='+encodeURIComponent(collection)+'&q='+encodeURIComponent(q)),{cache:'no-store'});
  if(!r.ok)return [];
