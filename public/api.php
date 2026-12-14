@@ -425,12 +425,16 @@ try {
                     throw new InvalidArgumentException('Not found');
                 }
                 $acting = require_job_editor($current, $collection);
-                // A new owner would publish captions from the file the worker reads.
-                // Leave the job unowned when that file is in another collection.
+                // A new owner publishes captions from the file the worker reads.
+                // Claim only when that file is present and in this collection.
                 if (job_owner_collection($current) === null) {
-                    $sourceSlug = collection_slug_of_path((string) ($current['source_path'] ?? ''));
+                    $sourcePath = (string) ($current['source_path'] ?? '');
+                    $sourceSlug = collection_slug_of_stored_path($sourcePath);
                     if ($sourceSlug !== null && strcasecmp($sourceSlug, $acting) !== 0) {
                         throw new InvalidArgumentException('Source file is in ' . $sourceSlug);
+                    }
+                    if ($sourceSlug === null || !is_file($sourcePath)) {
+                        throw new InvalidArgumentException('Source file is not in ' . $acting);
                     }
                 }
                 assert_job_update($current, $acting);

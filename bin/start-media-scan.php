@@ -742,13 +742,22 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                             }
                         }
                     }
-                    // A finished video with a caption we cannot apply is not an update.
-                    // Leave it unowned so another collection can make the first good one.
-                    $captionUnusable = $status === 'completed' && $caption !== null && $captionHash === null;
+                    // A finished video is claimed only when this scan changes it.
+                    // An unchanged job stays unowned for the collection that does.
+                    $captionWillChange = false;
+                    if ($mayUpdate && $owner === null && $status === 'completed' && !$otherChange && $caption !== null && $captionHash !== null) {
+                        try {
+                            $captionWillChange = sync_prepared_captions($hash, $caption, job_caption_sha256($existing), false) === 'updated';
+                        } catch (InvalidArgumentException | RuntimeException $error) {
+                            out('WARN  captions ' . $relative . ' ' . $error->getMessage());
+                            $captionHash = null;
+                        }
+                    }
                     $setOwner = false;
-                    if ($mayUpdate && $owner === null && $collection !== '' && $captionUnusable && !$otherChange) {
+                    if ($mayUpdate && $owner === null && $collection !== '' && $status === 'completed' && !$otherChange && !$captionWillChange) {
                         $mayUpdate = false;
-                        out('WARN  owner not claimed  ' . $relative . '  captions');
+                        $why = $caption !== null && $captionHash === null ? 'captions' : 'nothing to update';
+                        out('WARN  owner not claimed  ' . $relative . '  ' . $why);
                     } elseif ($mayUpdate && $owner === null && $collection !== '') {
                         if ($dry) {
                             if (known_collection_slug($collection) !== null) {
