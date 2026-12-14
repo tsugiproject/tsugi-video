@@ -1826,20 +1826,38 @@ function format_elapsed(?int $seconds): string
     return sprintf('%d:%02d', $minutes, $rest);
 }
 
-// Newest-first queue, or a searchable library page. Sort and direction are a fixed list.
+/**
+ * The logical key this video has in the requested collection. A video with
+ * no key in that collection sorts last.
+ *
+ * @return array{string, list<string>}
+ */
+function job_logical_key_expr(string $collection): array
+{
+    return [
+        '(SELECT MIN(p.logical_key) FROM placements p WHERE p.job_id = j.id AND p.collection = ?)',
+        [$collection],
+    ];
+}
+
+// Searchable job page for one collection. Sort is a fixed list and defaults
+// to newest. key is that collection's logical key and runs ascending unless
+// dir says otherwise. A video with no key sorts last.
 function list_jobs(array $options): array
 {
     $limit = max(1, min(200, (int) ($options['limit'] ?? 200)));
     $offset = max(0, (int) ($options['offset'] ?? 0));
     $sort = (string) ($options['sort'] ?? 'created');
-    $direction = strtolower((string) ($options['dir'] ?? 'desc')) === 'asc' ? 'ASC' : 'DESC';
-    $order = [
+    $dirGiven = array_key_exists('dir', $options) && $options['dir'] !== null && (string) $options['dir'] !== '';
+    $dirValue = $dirGiven ? (string) $options['dir'] : ($sort === 'key' ? 'asc' : 'desc');
+    $direction = strtolower($dirValue) === 'asc' ? 'ASC' : 'DESC';
+    $orders = [
         'title' => "CASE WHEN TRIM(j.title) = '' THEN j.original_name ELSE j.title END",
         'status' => 'j.status',
         'collection' => "(SELECT MIN(collection) FROM placements WHERE job_id = j.id)",
         'created' => 'j.created_at',
         'views' => 'j.views',
-    ][$sort] ?? 'j.created_at';
+    ];
 
     $visible = visible_collection_slugs();
     $where = [];
@@ -1858,43 +1876,42 @@ function list_jobs(array $options): array
         array_push($params, $like, $like, $like, $like, ...$placementParams);
     }
     $collection = trim((string) ($options['collection'] ?? ''));
+    if ($collection === '') {
+        throw new InvalidArgumentException('Choose a collection');
+    }
     $empty = [
         'jobs' => [],
         'total' => 0,
         'limit' => $limit,
         'offset' => $offset,
     ];
-    if ($collection !== '') {
-        if (!collection_is_visible($collection)) {
-            return $empty;
-        }
-        [$clause, $extra] = jobs_in_collection_clause($collection, 'j');
-        $where[] = $clause;
-        foreach ($extra as $param) {
-            $params[] = $param;
-        }
-    } elseif ($visible !== null) {
-        if ($visible === []) {
-            return $empty;
-        }
-        $parts = [];
-        foreach ($visible as $slug) {
-            [$clause, $extra] = jobs_in_collection_clause($slug, 'j');
-            $parts[] = $clause;
-            foreach ($extra as $param) {
-                $params[] = $param;
-            }
-        }
-        $where[] = '(' . implode(' OR ', $parts) . ')';
+    if (!collection_is_visible($collection)) {
+        return $empty;
     }
-    $sqlWhere = $where === [] ? '' : 'WHERE ' . implode(' AND ', $where);
+    $collection = require_collection($collection);
+    [$clause, $extra] = jobs_in_collection_clause($collection, 'j');
+    $where[] = $clause;
+    foreach ($extra as $param) {
+        $params[] = $param;
+    }
+    $sqlWhere = 'WHERE ' . implode(' AND ', $where);
+
+    $orderParams = [];
+    $nullsLast = '';
+    if ($sort === 'key') {
+        [$order, $once] = job_logical_key_expr($collection);
+        $nullsLast = $order . ' IS NULL, ';
+        $orderParams = array_merge($once, $once);
+    } else {
+        $order = $orders[$sort] ?? 'j.created_at';
+    }
 
     $count = db()->prepare("SELECT COUNT(*) FROM jobs j $sqlWhere");
     $count->execute($params);
     $total = (int) $count->fetchColumn();
 
-    $statement = db()->prepare("SELECT j.* FROM jobs j $sqlWhere ORDER BY $order $direction, j.created_at DESC, j.id LIMIT $limit OFFSET $offset");
-    $statement->execute($params);
+    $statement = db()->prepare("SELECT j.* FROM jobs j $sqlWhere ORDER BY {$nullsLast}{$order} {$direction}, j.created_at DESC, j.id LIMIT $limit OFFSET $offset");
+    $statement->execute(array_merge($params, $orderParams));
     return [
         'jobs' => $statement->fetchAll(),
         'total' => $total,

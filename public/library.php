@@ -18,11 +18,12 @@ $catalogUrl = $dashboard['collection'] === ''
     </label>
     <label>Sort
         <select id="library-sort">
+            <option value="key:asc" selected>Logical key</option>
+            <option value="key:desc">Logical key, reverse</option>
             <option value="title:asc">Title</option>
             <option value="title:desc">Title, reverse</option>
             <option value="created:desc">Newest</option>
             <option value="created:asc">Oldest</option>
-            <option value="collection:asc">Collection</option>
             <option value="views:desc">Views, most</option>
             <option value="views:asc">Views, fewest</option>
         </select>
