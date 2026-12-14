@@ -35,7 +35,7 @@ dashboard passes the selected collection folder.
 
 A completed video is not encoded again. The scan keeps the SHA-256 of that
 captions file. When the file changes, the new captions are copied onto the
-published video.
+published video. A video also placed in another collection is left alone.
 
 A run only reports what it would queue or which captions it would copy.
 Pass --enqueue to queue videos and to copy changed captions.
@@ -670,10 +670,15 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                 out(($dry ? 'would keep' : 'keep') . '  ' . $status . '  ' . $hash . '  ' . $relative);
                 if ($status === 'completed' && $caption !== null && $captionHash !== null) {
                     $captionAction = '';
-                    try {
-                        $captionAction = sync_prepared_captions($hash, $caption, job_caption_sha256($existing), !$dry);
-                    } catch (InvalidArgumentException | RuntimeException $error) {
-                        out('WARN  captions ' . $relative . ' ' . $error->getMessage());
+                    if (!captions_change_allowed($hash, $collection)) {
+                        $reason = $collection === '' ? 'no collection' : 'also used by another collection';
+                        out('WARN  captions left alone  ' . $relative . '  ' . $reason);
+                    } else {
+                        try {
+                            $captionAction = sync_prepared_captions($hash, $caption, job_caption_sha256($existing), !$dry);
+                        } catch (InvalidArgumentException | RuntimeException $error) {
+                            out('WARN  captions ' . $relative . ' ' . $error->getMessage());
+                        }
                     }
                     if ($captionAction === 'updated') {
                         $totals['captions_copied']++;

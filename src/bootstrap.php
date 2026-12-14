@@ -2501,8 +2501,10 @@ function save_caption_track(string $id, string $language, string $contents): arr
     $text = caption_vtt_text($contents);
     $file = caption_track_file($language);
     $target = $realDir . '/' . $file;
-    $partial = $target . '.partial';
+    // A second publish, from the scan or another upload, must not reuse this name.
+    $partial = $target . '.' . bin2hex(random_bytes(8)) . '.partial';
     if (file_put_contents($partial, $text) === false) {
+        @unlink($partial);
         throw new RuntimeException('Could not write captions');
     }
     if (!rename($partial, $target)) {
@@ -2513,18 +2515,47 @@ function save_caption_track(string $id, string $language, string $contents): arr
     return caption_track_info($language);
 }
 
-// SHA-256 of a captions file in the course folder. The scan compares this
-// with the hash stored on the job.
-function caption_file_sha256(string $path): ?string
+// One read. The hash is of these bytes, which are the bytes that get published.
+/**
+ * @return array{raw:string,sha256:string}|null
+ */
+function caption_file_bytes(string $path): ?array
 {
     if (!is_file($path) || !is_readable($path)) {
         return null;
     }
-    $hash = hash_file('sha256', $path);
-    if (!is_string($hash) || !preg_match('/^[a-f0-9]{64}$/', $hash)) {
+    $raw = file_get_contents($path);
+    if (!is_string($raw)) {
         return null;
     }
-    return $hash;
+    $hash = hash('sha256', $raw);
+    if (!preg_match('/^[a-f0-9]{64}$/', $hash)) {
+        return null;
+    }
+    return ['raw' => $raw, 'sha256' => $hash];
+}
+
+function caption_file_sha256(string $path): ?string
+{
+    $file = caption_file_bytes($path);
+    return $file === null ? null : $file['sha256'];
+}
+
+// Published captions are one file for every collection that points at the video.
+// A scan may replace them only when every placement is the collection being scanned.
+function captions_change_allowed(string $jobId, string $collection): bool
+{
+    if ($collection === '' || !is_content_id($jobId)) {
+        return false;
+    }
+    $statement = db()->prepare('SELECT collection FROM placements WHERE job_id = ?');
+    $statement->execute([$jobId]);
+    foreach ($statement->fetchAll() as $row) {
+        if (!is_array($row) || strcasecmp((string) ($row['collection'] ?? ''), $collection) !== 0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /**
@@ -2585,10 +2616,12 @@ function published_caption_text_matches(string $id, string $text): bool
  */
 function sync_prepared_captions(string $id, string $path, ?string $storedHash, bool $apply): string
 {
-    $hash = caption_file_sha256($path);
-    if ($hash === null) {
-        throw new RuntimeException('Could not hash captions');
+    $file = caption_file_bytes($path);
+    if ($file === null) {
+        throw new RuntimeException('Could not read prepared captions');
     }
+    $hash = $file['sha256'];
+    $raw = $file['raw'];
     $stored = strtolower(trim((string) $storedHash));
     if ($stored === $hash) {
         $media = content_dir('media', $id);
@@ -2597,10 +2630,6 @@ function sync_prepared_captions(string $id, string $path, ?string $storedHash, b
         if (is_file($track) || (!$apply && !is_dir($media))) {
             return 'same';
         }
-    }
-    $raw = file_get_contents($path);
-    if (!is_string($raw)) {
-        throw new RuntimeException('Could not read prepared captions');
     }
     $text = caption_vtt_text($raw);
     if ($stored === '' && published_caption_text_matches($id, $text)) {

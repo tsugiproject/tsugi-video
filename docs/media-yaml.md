@@ -63,7 +63,7 @@ Prepared captions do not use the prompt or the rules. Those files are already fi
 
 ## Captions
 
-A WebVTT that mirrors the video is the caption track. `lesson-01/hello.mp4` uses `captions/lesson-01/hello.vtt`, next to the same `media.yaml`. Whisper is not run for that video. The job stores the SHA-256 of that file. Process media.yaml copies a changed file onto the published video and leaves the encode as it is. A file that is already the published track is recorded and not written again.
+A WebVTT that mirrors the video is the caption track. `lesson-01/hello.mp4` uses `captions/lesson-01/hello.vtt`, next to the same `media.yaml`. Whisper is not run for that video. The job stores the SHA-256 of that file. Process media.yaml copies a changed file onto the published video and leaves the encode as it is. A video that is also placed in another collection is left alone, so one collection cannot replace the other's captions. A file that is already the published track is recorded and not written again.
 
 A course that already stores that mirror under `whisper/vtt/` is read the same way. When both files exist, `captions/` is the one that is used. The vocabulary and replacement files stay beside that tree, in `whisper/`.
 
