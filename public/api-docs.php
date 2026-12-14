@@ -83,14 +83,14 @@ $play = public_base_url();
 
     <section id="list">
         <h2>List jobs</h2>
-        <p><code>GET /api/jobs</code> returns the newest 200 jobs. <code>limit</code> and <code>offset</code> page through them. <code>q</code> searches the title, filename, collection, logical key, tags, and any part of the SHA-256. <code>collection</code> keeps videos in that collection. <code>sort</code> is <code>created</code>, <code>title</code>, <code>collection</code>, <code>status</code>, or <code>views</code>, and <code>dir</code> is <code>asc</code> or <code>desc</code>. <code>views</code> counts plays. The player records one with <code>POST /watch/{id}/view</code>, the only POST the public host accepts. <code>display_title</code> is the title, or the filename when the title is blank. <code>counts</code> is the whole queue, not just this page.</p>
+        <p><code>GET /api/jobs</code> returns one collection. <code>collection</code> is required. Leave it out and the call is rejected. <code>limit</code> and <code>offset</code> page through that collection, at most 200 at a time. <code>q</code> searches the title, filename, collection, logical key, tags, and any part of the SHA-256. <code>sort</code> is <code>key</code>, <code>created</code>, <code>title</code>, <code>collection</code>, <code>status</code>, or <code>views</code>, and <code>dir</code> is <code>asc</code> or <code>desc</code>. <code>key</code> is the logical key in that collection. It runs ascending when <code>dir</code> is left out. The other sorts run descending. <code>views</code> counts plays. The player records one with <code>POST /watch/{id}/view</code>, the only POST the public host accepts. <code>display_title</code> is the title, or the filename when the title is blank. <code>counts</code> is that collection's queue, not just this page. A signed-in administrator can name a collection they administer. The operator token can name any approved collection.</p>
         <?php example(
             <<<'SH'
             curl -sS -H "Authorization: Bearer $TOKEN" \
-              "$BASE/api/jobs"
+              "$BASE/api/jobs?collection=PY4E"
             SH,
             <<<'PY'
-            jobs = call("GET", "/api/jobs")
+            jobs = call("GET", "/api/jobs?collection=PY4E")
             for job in jobs["jobs"]:
                 print(job["id"], job["status"], job["title"])
             PY

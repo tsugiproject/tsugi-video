@@ -70,7 +70,8 @@ The dashboard calls `/api/` with the session cookie. curl uses the Bearer token 
 curl -H 'Authorization: Bearer YOUR_TOKEN' -H 'Content-Type: application/json' \
   -d '{"source":"lesson-01/lecture.mp4","title":"Lecture 1","collection":"PY4E","captions":true}' \
   https://video-manage.tsugi.org/api/jobs
-curl -H 'Authorization: Bearer YOUR_TOKEN' https://video-manage.tsugi.org/api/jobs
+curl -H 'Authorization: Bearer YOUR_TOKEN' \
+  'https://video-manage.tsugi.org/api/jobs?collection=PY4E'
 curl -H 'Authorization: Bearer YOUR_TOKEN' https://video-manage.tsugi.org/api/jobs/VIDEO_ID
 curl -H 'Authorization: Bearer YOUR_TOKEN' -H 'Content-Type: application/json' -d '{}' \
   https://video-manage.tsugi.org/api/jobs/VIDEO_ID/retry
@@ -79,7 +80,7 @@ curl -H 'Authorization: Bearer YOUR_TOKEN' -F 'file=@lecture.mp4' -F 'title=Lect
   https://video-manage.tsugi.org/api/uploads
 ```
 
-`POST /api/jobs` queues a file that is already inside `{storage}/collections/{collection}/`. `source` is the path relative to that folder. The file stays where it is. An empty `title` uses the `title` from a `media.yaml` in that collection, then the file name. `collection` is required on an upload and on that queue call. The operator token may name any approved collection. A signed-in administrator may name only a collection they administer. Enqueueing consumes disk and CPU.
+`POST /api/jobs` queues a file that is already inside `{storage}/collections/{collection}/`. `source` is the path relative to that folder. The file stays where it is. An empty `title` uses the `title` from a `media.yaml` in that collection, then the file name. `collection` is required on an upload, on that queue call, and on `GET /api/jobs`. A list with no collection is rejected. The operator token may name any approved collection. A signed-in administrator may name only a collection they administer. Enqueueing consumes disk and CPU.
 
 ## Status and processing
 

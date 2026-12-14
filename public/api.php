@@ -22,21 +22,27 @@ try {
                 ? ['queued' => 0, 'processing' => 0, 'completed' => 0, 'failed' => 0]
                 : job_counts($collection);
         } else {
+            $collection = trim((string) ($_GET['collection'] ?? ''));
+            if ($collection === '') {
+                fail('Choose a collection');
+            }
+            $sort = (string) ($_GET['sort'] ?? 'created');
             $page = list_jobs([
                 'limit' => array_key_exists('limit', $_GET) ? $_GET['limit'] : 200,
                 'offset' => $_GET['offset'] ?? 0,
                 'q' => $_GET['q'] ?? '',
-                'collection' => $_GET['collection'] ?? '',
-                'sort' => $_GET['sort'] ?? 'created',
-                'dir' => $_GET['dir'] ?? 'desc',
+                'collection' => $collection,
+                'sort' => $sort,
+                'dir' => array_key_exists('dir', $_GET) ? $_GET['dir'] : ($sort === 'key' ? 'asc' : 'desc'),
             ]);
+            $counts = job_counts($collection);
         }
         json_out([
             'jobs' => array_map('public_job', $page['jobs']),
             'total' => $page['total'],
             'limit' => $page['limit'],
             'offset' => $page['offset'],
-            'counts' => $counts ?? job_counts(),
+            'counts' => $counts,
         ]);
     }
 

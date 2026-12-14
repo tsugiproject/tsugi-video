@@ -8,7 +8,7 @@ function libraryCollection(){
  return typeof selectedCollection==='function'?selectedCollection():'';
 }
 function libraryMemoryKey(){
- return 'tsugi-video-library:'+libraryCollection();
+ return 'tsugi-video-library:v2:'+libraryCollection();
 }
 function restoreLibrary(){
  if(libraryRestored) return;
@@ -61,7 +61,7 @@ async function loadLibrary(){
   return;
  }
  try{
-  const [sort,dir]=(librarySort.value||'title:asc').split(':');
+  const [sort,dir]=(librarySort.value||'key:asc').split(':');
   const params=new URLSearchParams({limit:String(libraryPageSize),offset:String(libraryPage*libraryPageSize),sort,dir,q:librarySearch.value.trim(),collection});
   const r=await fetch(api('/api/jobs?'+params),{cache:'no-store'});
   if(!r.ok){libraryEmpty('Could not load videos.');return;}
