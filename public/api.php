@@ -238,7 +238,8 @@ try {
         if (!is_string($contents)) {
             fail('Could not read upload');
         }
-        visible_job($matches[1]);
+        $job = visible_job($matches[1]);
+        assert_job_update($job, trim((string) ($_POST['collection'] ?? '')));
         $language = (string) ($_POST['language'] ?? 'en');
         $track = save_caption_track($matches[1], $language, $contents);
         json_out(['track' => $track, 'tracks' => caption_tracks($matches[1])]);
@@ -246,7 +247,8 @@ try {
 
     if ($method === 'DELETE' && preg_match('~^/jobs/([a-f0-9]{64})/captions/([a-z]{2,3})$~', $path, $matches)) {
         check_csrf();
-        visible_job($matches[1]);
+        $job = visible_job($matches[1]);
+        assert_job_update($job, posted_collection());
         delete_caption_track($matches[1], $matches[2]);
         json_out(['deleted' => $matches[2], 'tracks' => caption_tracks($matches[1])]);
     }
@@ -329,6 +331,13 @@ try {
         if ($job['status'] === 'processing') {
             fail('Cannot delete a job while it is processing', 409);
         }
+        try {
+            assert_job_update($job, posted_collection());
+        } catch (InvalidArgumentException $error) {
+            if (!actor_is_super()) {
+                throw $error;
+            }
+        }
         delete_job($job);
         json_out(['deleted' => $matches[1]]);
     }
@@ -340,6 +349,7 @@ try {
         if ($job['status'] !== 'failed') {
             fail('Only failed jobs can be retried', 409);
         }
+        assert_job_update($job, posted_collection());
         with_job_lock(function () use ($matches): void {
             db_atomic(function () use ($matches): void {
                 $current = job_by_id($matches[1]);
@@ -373,6 +383,27 @@ try {
 } catch (Throwable $error) {
     error_log($error);
     fail($error->getMessage(), 500);
+}
+
+function posted_collection(): string
+{
+    $posted = trim((string) ($_POST['collection'] ?? ''));
+    if ($posted !== '') {
+        return $posted;
+    }
+    $query = trim((string) ($_GET['collection'] ?? ''));
+    if ($query !== '') {
+        return $query;
+    }
+    $raw = file_get_contents('php://input');
+    if (!is_string($raw) || trim($raw) === '') {
+        return '';
+    }
+    $data = json_decode($raw, true);
+    if (!is_array($data)) {
+        return '';
+    }
+    return trim((string) ($data['collection'] ?? ''));
 }
 
 function visible_job(string $id): array

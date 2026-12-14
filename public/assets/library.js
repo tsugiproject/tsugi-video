@@ -104,7 +104,12 @@ async function loadLibrary(){
     actions.append(watch,' · ',pair,' · ',caps,' · ');
    }
    const del=document.createElement('button');del.textContent='Delete';del.dataset.delete=j.id;del.dataset.title=j.display_title||j.title;
-   if(j.status==='processing') del.disabled=true;
+   const owner=typeof j.owner_collection==='string'?j.owner_collection:'';
+   const owns=!owner||owner.toLowerCase()===collection.toLowerCase();
+   if(j.status==='processing'||(!owns&&!window.VIDEO_SUPER)){
+    del.disabled=true;
+    if(!owns) del.title='Owned by '+owner;
+   }
    actions.append(del);
    tr.append(title,where,status,views,completed,actions);tbody.append(tr);
   }
@@ -130,7 +135,7 @@ document.querySelector('main').addEventListener('click', async (event) => {
   if (!confirm('Delete "' + title + '"? This removes the original, the published files, the job, and any collection key that points at it.')) return;
   button.disabled = true;
   try {
-    const r = await fetch(api('/api/jobs/' + button.dataset.delete), {method:'DELETE', headers:{'Content-Type':'application/json'}});
+    const r = await fetch(api('/api/jobs/' + button.dataset.delete), {method:'DELETE', headers:{'Content-Type':'application/json'}, body:JSON.stringify({collection: libraryCollection()})});
     const text = await r.text();
     let data = {};
     try { data = JSON.parse(text); } catch { throw new Error((text || 'Delete failed').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240)); }

@@ -121,6 +121,24 @@ file_put_contents($captionRoot . '/nested/captions/week/clip.vtt', "WEBVTT\nnest
 file_put_contents($captionRoot . '/captions/nested/week/clip.vtt', "WEBVTT\nhigher\n");
 file_put_contents($captionRoot . '/legacy/clip.m4v', 'video');
 file_put_contents($captionRoot . '/whisper/vtt/legacy/clip.vtt', "WEBVTT\n");
+$captionHash = caption_file_sha256($captionRoot . '/captions/lesson/clip.vtt');
+expect_same('caption sha256', (string) $captionHash, hash('sha256', "WEBVTT\n"));
+if (caption_file_sha256($captionRoot . '/captions/lesson/missing.vtt') !== null) {
+    echo "FAIL missing caption hash\n";
+    $failed++;
+} else {
+    echo "OK   missing caption hash\n";
+}
+$bigCaption = $captionRoot . '/captions/lesson/big.vtt';
+$bigHandle = fopen($bigCaption, 'wb');
+if ($bigHandle === false) {
+    echo "FAIL oversized caption setup\n";
+    $failed++;
+} else {
+    fwrite($bigHandle, str_repeat('x', (2 * 1024 * 1024) + 1));
+    fclose($bigHandle);
+    expect_throw('caption larger than 2 MB', static fn () => caption_file_sha256($bigCaption));
+}
 $found = find_prepared_caption($captionRoot . '/lesson/clip.m4v', $captionRoot);
 expect_same('course caption', (string) $found, (string) realpath($captionRoot . '/captions/lesson/clip.vtt'));
 $nested = find_prepared_caption($captionRoot . '/nested/week/clip.m4v', $captionRoot);

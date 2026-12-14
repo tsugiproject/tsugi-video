@@ -109,7 +109,7 @@ function dashboard_end(string $tab): void
         </div>
     </section>
 </main>
-<script>window.VIDEO_BASE=<?= json_encode(base_path(), JSON_UNESCAPED_SLASHES) ?>;window.VIDEO_TUS=<?= ($tab === 'upload' && tus_running()) ? 'true' : 'false' ?>;</script>
+<script>window.VIDEO_BASE=<?= json_encode(base_path(), JSON_UNESCAPED_SLASHES) ?>;window.VIDEO_TUS=<?= ($tab === 'upload' && tus_running()) ? 'true' : 'false' ?>;window.VIDEO_SUPER=<?= actor_is_super() ? 'true' : 'false' ?>;</script>
 <script src="<?= e(url_path('/assets/common.js')) ?>?v=<?= (int) filemtime($asset . '/common.js') ?>"></script>
 <script src="<?= e(url_path('/assets/dashboard.js')) ?>?v=<?= (int) filemtime($asset . '/dashboard.js') ?>"></script>
     <?php if ($tab === 'library'): ?>
