@@ -45,6 +45,10 @@ if (is_file($logPath)) {
     }
 }
 $backCollection = dashboard_return_collection((string) ($_GET['collection'] ?? ''));
+$owner = job_owner_collection($job);
+$pointerNote = job_pointer_note($backCollection, job_keys_in_collection($id, $backCollection), $owner);
+$canChange = job_change_allowed($job, $backCollection);
+$canDelete = $canChange || actor_is_super();
 $captionsQuery = ['id' => $id];
 if ($backCollection !== '') {
     $captionsQuery['collection'] = $backCollection;
@@ -79,10 +83,14 @@ if ($seconds !== null && $seconds > 0) {
     <section>
         <h2><?= e(display_title($job)) ?></h2>
         <p class="muted sha"><?= e($id) ?></p>
+        <?php if ($pointerNote !== ''): ?>
+            <p class="owner-note"><?= e($pointerNote) ?></p>
+        <?php endif; ?>
         <table class="facts">
             <tr><th>File</th><td><?= e((string) $job['original_name']) ?></td></tr>
             <tr><th>Description</th><td class="description"><?= e(trim((string) ($job['description'] ?? ''))) ?: '—' ?></td></tr>
             <tr><th>Tags</th><td><?= e(implode(', ', job_tags($job))) ?: '—' ?></td></tr>
+            <tr><th>Owner</th><td><?= e($owner ?? '—') ?></td></tr>
             <tr><th>Status</th><td<?= $job['status'] === 'failed' ? ' class="status-failed"' : '' ?>><?= e((string) $job['status']) ?></td></tr>
             <tr><th>Stage</th><td><?= e((string) $job['stage']) ?></td></tr>
             <tr><th>Progress</th><td><?= round((float) $job['progress']) ?>%<div class="progress"><span style="width:<?= e((string) max(0, min(100, (float) $job['progress']))) ?>%"></span></div></td></tr>
@@ -144,15 +152,15 @@ if ($seconds !== null && $seconds > 0) {
         </table>
         <p class="actions">
             <?php if ($ready): ?>
-                <a href="<?= e(url_path('/captions.php') . '?' . http_build_query($captionsQuery, '', '&', PHP_QUERY_RFC3986)) ?>">Manage Captions</a>
+                <a href="<?= e(url_path('/captions.php') . '?' . http_build_query($captionsQuery, '', '&', PHP_QUERY_RFC3986)) ?>"><?= $canChange ? 'Manage Captions' : 'Captions' ?></a>
                 ·
             <?php endif; ?>
-            <?php if ($job['status'] === 'failed'): ?>
+            <?php if ($job['status'] === 'failed' && $canChange): ?>
                 <button type="button" id="retry">Retry</button>
                 ·
             <?php endif; ?>
             <a href="<?= e(url_path('/api/jobs/' . $id . '/log')) ?>" target="_blank" rel="noopener">Log</a>
-            <?php if ($job['status'] !== 'processing'): ?>
+            <?php if ($job['status'] !== 'processing' && $canDelete): ?>
                 ·
                 <button type="button" id="delete" data-title="<?= e(display_title($job)) ?>">Delete</button>
             <?php endif; ?>
@@ -169,7 +177,7 @@ if ($seconds !== null && $seconds > 0) {
         <?php endif; ?>
     </section>
 </main>
-<script>window.VIDEO_BASE=<?= json_encode(base_path(), JSON_UNESCAPED_SLASHES) ?>;window.JOB_ID=<?= json_encode($id) ?>;</script>
+<script>window.VIDEO_BASE=<?= json_encode(base_path(), JSON_UNESCAPED_SLASHES) ?>;window.JOB_ID=<?= json_encode($id) ?>;window.JOB_COLLECTION=<?= json_encode($backCollection) ?>;</script>
 <script src="<?= e(url_path('/assets/common.js')) ?>?v=<?= (int) filemtime(__DIR__ . '/assets/common.js') ?>"></script>
 <script src="<?= e(url_path('/assets/job.js')) ?>?v=<?= (int) filemtime(__DIR__ . '/assets/job.js') ?>"></script>
 </body>

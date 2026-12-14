@@ -337,6 +337,7 @@ function ensure_job_columns(PDO $pdo): void
         'source_bytes' => 'ALTER TABLE jobs ADD COLUMN source_bytes BIGINT NULL',
         'caption_sha256' => 'ALTER TABLE jobs ADD COLUMN caption_sha256 CHAR(64) NULL',
         'captions_update_at' => 'ALTER TABLE jobs ADD COLUMN captions_update_at DATETIME NULL',
+        'owner_collection' => 'ALTER TABLE jobs ADD COLUMN owner_collection VARCHAR(64) NULL',
     ];
     foreach ($add as $name => $statement) {
         if (!isset($names[$name])) {
@@ -1430,6 +1431,7 @@ function public_job(array $job): array
         'description' => job_description($job),
         'tags' => job_tags($job),
         'display_title' => display_title($job),
+        'owner_collection' => job_owner_collection($job),
         'original_name' => $job['original_name'],
         'status' => $job['status'],
         'stage' => $job['stage'],
@@ -2541,21 +2543,172 @@ function caption_file_sha256(string $path): ?string
     return $file === null ? null : $file['sha256'];
 }
 
-// Published captions are one file for every collection that points at the video.
-// A scan may replace them only when every placement is the collection being scanned.
-function captions_change_allowed(string $jobId, string $collection): bool
+// The collection slug stored on the job. Null until some collection creates or claims it.
+/**
+ * @param array<string, mixed> $job
+ */
+function job_owner_collection(array $job): ?string
 {
-    if ($collection === '' || !is_content_id($jobId)) {
+    $owner = $job['owner_collection'] ?? null;
+    if (!is_string($owner)) {
+        return null;
+    }
+    $owner = trim($owner);
+    return $owner === '' ? null : $owner;
+}
+
+// A real collection row, with the spelling stored for that slug.
+function known_collection_slug(string $collection): ?string
+{
+    if ($collection === '') {
+        return null;
+    }
+    try {
+        $known = collection_by_slug($collection);
+    } catch (InvalidArgumentException) {
+        return null;
+    }
+    if (!$known || !is_string($known['slug'] ?? null)) {
+        return null;
+    }
+    $slug = trim($known['slug']);
+    return $slug === '' ? null : $slug;
+}
+
+// True when this collection owns the job, or nobody does yet.
+/**
+ * @param array<string, mixed> $job
+ */
+function job_collection_may_update(array $job, string $collection): bool
+{
+    if ($collection === '') {
         return false;
     }
-    $statement = db()->prepare('SELECT collection FROM placements WHERE job_id = ?');
-    $statement->execute([$jobId]);
+    $owner = job_owner_collection($job);
+    return $owner === null || strcasecmp($owner, $collection) === 0;
+}
+
+// Set the owner only while it is still null. True when this collection owns it after that.
+function claim_job_owner(string $id, string $collection): bool
+{
+    $slug = known_collection_slug($collection);
+    if ($slug === null || !is_content_id($id)) {
+        return false;
+    }
+    $statement = db()->prepare('UPDATE jobs SET owner_collection=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND owner_collection IS NULL');
+    $statement->execute([$slug, $id]);
+    $fresh = job_by_id($id);
+    $owner = $fresh === null ? null : job_owner_collection($fresh);
+    return $owner !== null && strcasecmp($owner, $slug) === 0;
+}
+
+// The collection a browser or API write is acting as. An empty name uses the
+// owner when this person already administers that collection.
+/**
+ * @param array<string, mixed> $job
+ */
+function resolve_update_collection(array $job, string $collection): string
+{
+    $collection = trim($collection);
+    if ($collection !== '') {
+        return require_collection($collection);
+    }
+    $owner = job_owner_collection($job);
+    if ($owner === null) {
+        return '';
+    }
+    if (actor_is_super()) {
+        return $owner;
+    }
+    $user = current_user();
+    if ($user !== null && user_administers_collection((int) $user['id'], $owner)) {
+        return $owner;
+    }
+    return '';
+}
+
+// Whether the page may offer edits. An empty collection falls back to the owner
+// when this person administers that collection.
+/**
+ * @param array<string, mixed> $job
+ */
+function job_change_allowed(array $job, string $collection): bool
+{
+    if ($collection !== '') {
+        return job_collection_may_update($job, $collection);
+    }
+    $owner = job_owner_collection($job);
+    if ($owner === null) {
+        return false;
+    }
+    if (actor_is_super()) {
+        return true;
+    }
+    $user = current_user();
+    return $user !== null && user_administers_collection((int) $user['id'], $owner);
+}
+
+// Refuse the write unless this collection owns the job or the job has no owner.
+// A null owner is claimed by the collection making the change.
+/**
+ * @param array<string, mixed> $job
+ */
+function assert_job_update(array $job, string $collection): void
+{
+    $acting = resolve_update_collection($job, $collection);
+    if (!job_collection_may_update($job, $acting)) {
+        $owner = job_owner_collection($job);
+        throw new InvalidArgumentException($owner === null
+            ? 'Open this video from a collection to change it'
+            : 'Owned by ' . $owner);
+    }
+    if (job_owner_collection($job) === null && !claim_job_owner((string) $job['id'], $acting)) {
+        $fresh = job_by_id((string) $job['id']);
+        $owner = $fresh === null ? null : job_owner_collection($fresh);
+        throw new InvalidArgumentException($owner === null
+            ? 'Open this video from a collection to change it'
+            : 'Owned by ' . $owner);
+    }
+}
+
+/**
+ * @return list<string>
+ */
+function job_keys_in_collection(string $jobId, string $collection): array
+{
+    if (!is_content_id($jobId) || $collection === '') {
+        return [];
+    }
+    $statement = db()->prepare('SELECT logical_key FROM placements WHERE job_id = ? AND collection = ? ORDER BY logical_key');
+    $statement->execute([$jobId, $collection]);
+    $keys = [];
     foreach ($statement->fetchAll() as $row) {
-        if (!is_array($row) || strcasecmp((string) ($row['collection'] ?? ''), $collection) !== 0) {
-            return false;
+        if (is_array($row) && is_string($row['logical_key'] ?? null) && $row['logical_key'] !== '') {
+            $keys[] = $row['logical_key'];
         }
     }
-    return true;
+    return $keys;
+}
+
+// Shown when this collection has a key for a job it does not own.
+/**
+ * @param list<string> $keys
+ */
+function job_pointer_note(string $collection, array $keys, ?string $owner): string
+{
+    if ($collection === '' || $keys === []) {
+        return '';
+    }
+    if ($owner !== null && strcasecmp($owner, $collection) === 0) {
+        return '';
+    }
+    $shown = implode(', ', $keys);
+    $verb = count($keys) === 1 ? 'points' : 'point';
+    $label = count($keys) === 1 ? 'key ' . $shown : 'keys ' . $shown;
+    if ($owner === null) {
+        return 'This collection\'s ' . $label . ' ' . $verb . ' at this video, and no collection owns it yet. An update from this collection claims it.';
+    }
+    return 'This collection\'s ' . $label . ' ' . $verb . ' at a video owned by ' . $owner . '. This collection cannot change it.';
 }
 
 /**
@@ -2774,7 +2927,7 @@ function commit_job(array $prepared, string $collection, string $key): array
         }
         try {
             return db_atomic(function () use ($prepared, $collection, $key): array {
-                $job = write_job_row($prepared);
+                $job = write_job_row($prepared, $collection);
                 $placement = null;
                 if ($collection !== '' && $key !== '') {
                     $placement = assign_placement($job['id'], $collection, $key);
@@ -2792,12 +2945,14 @@ function commit_job(array $prepared, string $collection, string $key): array
 
 /**
  * A file already in a collection folder is the copy the worker reads.
- * A finished match is returned as-is. A failed match is queued again.
+ * The owning collection may update the job. A null owner is claimed by the
+ * collection that updates it. Any other collection gets the row unchanged.
+ * A finished match keeps its encode. A failed match is queued again.
  *
  * @param array{destination:string,stamp:array{size:int,mtime:int,inode:int},id:string,original:string,title:string,captions:bool,wroteFile:bool} $prepared
  * @return array<string, mixed>
  */
-function write_job_row(array $prepared): array
+function write_job_row(array $prepared, string $collection = ''): array
 {
     $destination = $prepared['destination'];
     $id = $prepared['id'];
@@ -2810,6 +2965,12 @@ function write_job_row(array $prepared): array
         if ($existing['status'] === 'processing') {
             throw new ConflictException('This file is already being processed');
         }
+        if (!job_collection_may_update($existing, $collection)) {
+            return $existing;
+        }
+        if (job_owner_collection($existing) === null && !claim_job_owner($id, $collection)) {
+            return stored_job($id);
+        }
         $sameCaptions = (int) $existing['captions'] === ($captions ? 1 : 0);
         if ($existing['status'] === 'completed' && $sameCaptions) {
             if (path_in_collections($destination) && (string) $existing['source_path'] !== $destination) {
@@ -2817,15 +2978,15 @@ function write_job_row(array $prepared): array
                 $statement->execute([$destination, $bytes, $original, $id]);
                 return stored_job($id);
             }
-            return $existing;
+            return stored_job($id);
         }
         $statement = db()->prepare("UPDATE jobs SET title=?, original_name=?, source_path=?, source_bytes=?, captions=?, status='queued', stage='queued', progress=0, error=NULL, started_at=NULL, finished_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?");
         $statement->execute([$title, $original, $destination, $bytes, $captions ? 1 : 0, $id]);
         return stored_job($id);
     }
 
-    $statement = db()->prepare('INSERT INTO jobs (id,title,original_name,source_path,source_bytes,captions) VALUES (?,?,?,?,?,?)');
-    $statement->execute([$id, $title, $original, $destination, $bytes, $captions ? 1 : 0]);
+    $statement = db()->prepare('INSERT INTO jobs (id,title,original_name,source_path,source_bytes,captions,owner_collection) VALUES (?,?,?,?,?,?,?)');
+    $statement->execute([$id, $title, $original, $destination, $bytes, $captions ? 1 : 0, known_collection_slug($collection)]);
     return stored_job($id);
 }
 

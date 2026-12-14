@@ -79,3 +79,4 @@ button.texty.busy:disabled{opacity:.85;cursor:wait}
 #enqueue-dialog button:disabled{opacity:.7;cursor:not-allowed}
 .key-replace{color:#9a6700;margin:8px 0 0}
 .key-replace[hidden]{display:none}
+.owner-note{margin:0 0 16px;padding:10px 12px;background:#fff8e6;border:1px solid #f0d48a;border-radius:8px}

@@ -17,6 +17,14 @@ if (!$job || !job_is_visible($job)) {
 }
 
 $backCollection = dashboard_return_collection((string) ($_GET['collection'] ?? ''));
+$owner = job_owner_collection($job);
+$pointerNote = job_pointer_note($backCollection, job_keys_in_collection($id, $backCollection), $owner);
+$canChange = job_change_allowed($job, $backCollection);
+if ($pointerNote === '' && !$canChange) {
+    $pointerNote = $owner === null
+        ? 'Open this video from a collection to change the captions.'
+        : 'Owned by ' . $owner . '. This page cannot change the captions.';
+}
 $ready = $job['status'] === 'completed';
 $tracks = $ready ? caption_tracks($id) : [];
 $names = caption_language_names();
@@ -39,10 +47,15 @@ $names = caption_language_names();
     <section>
         <h2><?= e(display_title($job)) ?></h2>
         <p class="muted sha"><?= e($id) ?></p>
+        <?php if ($pointerNote !== ''): ?>
+            <p class="owner-note"><?= e($pointerNote) ?></p>
+        <?php endif; ?>
         <?php if (!$ready): ?>
             <p>This video is still <?= e($job['status']) ?>. Captions can be added after it is published.</p>
         <?php else: ?>
+            <?php if ($canChange): ?>
             <p class="muted">Upload a WebVTT file. English replaces the track already on the video. Any other language is added as its own track, and uploading that language again replaces it. Keep the cue times from the original track.</p>
+            <?php endif; ?>
             <table>
                 <thead>
                     <tr><th>Language</th><th>File</th><th></th></tr>
@@ -55,11 +68,12 @@ $names = caption_language_names();
                         <tr>
                             <td><?= e($track['label']) ?> <small><?= e($track['language']) ?></small></td>
                             <td class="nowrap"><?= e($track['file']) ?> <a href="<?= e(url_path(media_public_path($id) . '/' . $track['file'])) ?>" download="<?= e($track['file']) ?>">Download</a></td>
-                            <td><button type="button" data-remove="<?= e($track['language']) ?>" data-label="<?= e($track['label']) ?>">Remove</button></td>
+                            <td><?php if ($canChange): ?><button type="button" data-remove="<?= e($track['language']) ?>" data-label="<?= e($track['label']) ?>">Remove</button><?php endif; ?></td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            <?php if ($canChange): ?>
             <form id="caption-upload">
                 <label>Language
                     <input name="language" list="languages" value="en" required pattern="[A-Za-z]{2,3}" autocomplete="off">
@@ -76,11 +90,12 @@ $names = caption_language_names();
                 <button type="submit">Upload captions</button>
                 <output id="caption-status"></output>
             </form>
+            <?php endif; ?>
         <?php endif; ?>
     </section>
 </main>
-<script>window.VIDEO_BASE=<?= json_encode(base_path(), JSON_UNESCAPED_SLASHES) ?>;window.CAPTION_JOB=<?= json_encode($id) ?>;window.CAPTION_NAMES=<?= json_encode($names, JSON_UNESCAPED_UNICODE) ?>;</script>
-<?php if ($ready): ?>
+<script>window.VIDEO_BASE=<?= json_encode(base_path(), JSON_UNESCAPED_SLASHES) ?>;window.CAPTION_JOB=<?= json_encode($id) ?>;window.CAPTION_COLLECTION=<?= json_encode($backCollection) ?>;window.CAPTION_NAMES=<?= json_encode($names, JSON_UNESCAPED_UNICODE) ?>;</script>
+<?php if ($ready && $canChange): ?>
 <script src="<?= e(url_path('/assets/common.js')) ?>?v=<?= (int) filemtime(__DIR__ . '/assets/common.js') ?>"></script>
 <script src="<?= e(url_path('/assets/captions.js')) ?>?v=<?= (int) filemtime(__DIR__ . '/assets/captions.js') ?>"></script>
 <?php endif; ?>

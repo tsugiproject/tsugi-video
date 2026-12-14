@@ -16,7 +16,7 @@ document.querySelector('main').addEventListener('click', async (event) => {
     const response = await fetch(api('/api/jobs/' + window.JOB_ID + '/retry'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: '{}',
+      body: JSON.stringify({ collection: window.JOB_COLLECTION || '' }),
     });
     if (!response.ok) {
       event.target.disabled = false;
@@ -34,6 +34,7 @@ document.querySelector('main').addEventListener('click', async (event) => {
   const response = await fetch(api('/api/jobs/' + window.JOB_ID), {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ collection: window.JOB_COLLECTION || '' }),
   });
   if (!response.ok) {
     event.target.disabled = false;

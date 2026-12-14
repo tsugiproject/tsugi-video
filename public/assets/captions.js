@@ -57,6 +57,7 @@ form.addEventListener('submit', async (event) => {
   status.textContent = 'Uploading…';
   const body = new FormData();
   body.set('language', form.language.value.trim().toLowerCase());
+  body.set('collection', window.CAPTION_COLLECTION || '');
   body.set('file', fileInput.files[0]);
   try {
     const response = await fetch(api('/api/jobs/' + window.CAPTION_JOB + '/captions'), { method: 'POST', body });
@@ -83,6 +84,7 @@ document.querySelector('main').addEventListener('click', async (event) => {
     const response = await fetch(api('/api/jobs/' + window.CAPTION_JOB + '/captions/' + button.dataset.remove), {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ collection: window.CAPTION_COLLECTION || '' }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Remove failed');

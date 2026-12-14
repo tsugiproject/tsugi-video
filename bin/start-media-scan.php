@@ -34,8 +34,10 @@ for that video. whisper/vtt is also read. Whisper is not run for it. The
 dashboard passes the selected collection folder.
 
 A completed video is not encoded again. The scan keeps the SHA-256 of that
-captions file. When the file changes, the new captions are copied onto the
-published video. A video also placed in another collection is left alone.
+captions file. When the file changes, the owning collection's new captions
+are copied onto the published video. Another collection can add its own key
+and cannot change the video. A job with no owner is claimed by the collection
+that updates it.
 
 A run only reports what it would queue or which captions it would copy.
 Pass --enqueue to queue videos and to copy changed captions.
@@ -438,7 +440,7 @@ function refuse_mismatched_collection(string $catalog, ?string $onlyCollection):
 }
 
 /**
- * @param array{queued:int,queued_status:int,processing:int,completed:int,failed:int,missing:int,mismatch:int,unsafe:int,skipped:int,captions_copied:int,captions_same:int} $totals
+ * @param array{queued:int,queued_status:int,processing:int,completed:int,failed:int,missing:int,mismatch:int,unsafe:int,skipped:int,captions_copied:int,captions_same:int,owners_claimed:int} $totals
  */
 function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, array &$totals, int &$queuedNow, ?string $onlyCollection): bool
 {
@@ -650,16 +652,39 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         $existing = job_by_id($hash);
         if ($existing) {
             $status = (string) $existing['status'];
-            if ($status === 'queued' && !$dry) {
-                $statement = db()->prepare('UPDATE jobs SET title=?, original_name=? WHERE id=?');
-                $statement->execute([$title, $relative, $hash]);
-                store_caption_context($hash, $prompt, $rulesText);
-            }
-            if (!$dry && in_array($status, ['queued', 'processing', 'completed'], true)) {
-                store_job_description($hash, $description);
-                store_job_tags($hash, $tags);
-            }
             if ($status === 'queued' || $status === 'processing' || $status === 'completed') {
+                $owner = job_owner_collection($existing);
+                $mayUpdate = job_collection_may_update($existing, $collection);
+                if ($mayUpdate && $owner === null && $collection !== '') {
+                    if ($dry) {
+                        if (known_collection_slug($collection) !== null) {
+                            $totals['owners_claimed']++;
+                            out('would claim  ' . $collection . '  ' . $relative);
+                        } else {
+                            $mayUpdate = false;
+                            out('WARN  owner not claimed  ' . $relative);
+                        }
+                    } elseif (claim_job_owner($hash, $collection)) {
+                        $totals['owners_claimed']++;
+                        out('claim  ' . $collection . '  ' . $relative);
+                    } else {
+                        $mayUpdate = false;
+                        $fresh = job_by_id($hash);
+                        $owner = $fresh === null ? null : job_owner_collection($fresh);
+                        if ($owner === null) {
+                            out('WARN  owner not claimed  ' . $relative);
+                        }
+                    }
+                }
+                if ($mayUpdate && !$dry) {
+                    if ($status === 'queued') {
+                        $statement = db()->prepare('UPDATE jobs SET title=?, original_name=? WHERE id=?');
+                        $statement->execute([$title, $relative, $hash]);
+                        store_caption_context($hash, $prompt, $rulesText);
+                    }
+                    store_job_description($hash, $description);
+                    store_job_tags($hash, $tags);
+                }
                 if ($assign && !$dry) {
                     $moved = assign_placement($hash, $collection, $key);
                     if ($moved['replaced']) {
@@ -668,17 +693,19 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                 }
                 $totals[$status === 'queued' ? 'queued_status' : $status]++;
                 out(($dry ? 'would keep' : 'keep') . '  ' . $status . '  ' . $hash . '  ' . $relative);
+                if (!$mayUpdate && $owner !== null) {
+                    out('owned by ' . $owner . '  ' . $relative);
+                }
                 if ($status === 'completed' && $caption !== null && $captionHash !== null) {
                     $captionAction = '';
-                    if (!captions_change_allowed($hash, $collection)) {
-                        $reason = $collection === '' ? 'no collection' : 'also used by another collection';
-                        out('WARN  captions left alone  ' . $relative . '  ' . $reason);
-                    } else {
+                    if ($mayUpdate) {
                         try {
                             $captionAction = sync_prepared_captions($hash, $caption, job_caption_sha256($existing), !$dry);
                         } catch (InvalidArgumentException | RuntimeException $error) {
                             out('WARN  captions ' . $relative . ' ' . $error->getMessage());
                         }
+                    } elseif ($owner === null && $collection === '') {
+                        out('WARN  captions left alone  ' . $relative . '  no collection');
                     }
                     if ($captionAction === 'updated') {
                         $totals['captions_copied']++;
@@ -713,13 +740,15 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         $collectionsRel = $place ? $collection . '/' . $relative : null;
         $queuedJob = enqueue_job_row($path, $relative, $title, true, $collectionsRel, $assign ? $collection : '', $assign ? $key : '');
         $job = $queuedJob['job'];
-        store_job_description((string) $job['id'], $description);
-        store_job_tags((string) $job['id'], $tags);
+        if (job_owner_collection($job) !== null && job_collection_may_update($job, $collection)) {
+            store_job_description((string) $job['id'], $description);
+            store_job_tags((string) $job['id'], $tags);
+        }
         $moved = $queuedJob['placement'];
         if ($moved !== null && $moved['replaced']) {
             out('place ' . $moved['collection'] . '/' . $moved['logical_key'] . ' now points at this video');
         }
-        if ((string) $job['status'] === 'queued') {
+        if ((string) $job['status'] === 'queued' && job_owner_collection($job) !== null && job_collection_may_update($job, $collection)) {
             store_caption_context((string) $job['id'], $prompt, $rulesText);
             $queuedNow++;
             $totals['queued']++;
@@ -729,6 +758,10 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         }
         $totals[(string) $job['status'] === 'completed' ? 'completed' : 'queued_status']++;
         out('keep  ' . $job['status'] . '  ' . $job['id'] . '  ' . $relative);
+        $keptOwner = job_owner_collection($job);
+        if ($keptOwner !== null && !job_collection_may_update($job, $collection)) {
+            out('owned by ' . $keptOwner . '  ' . $relative);
+        }
     }
     return false;
 }
@@ -787,6 +820,7 @@ try {
         'skipped' => 0,
         'captions_copied' => 0,
         'captions_same' => 0,
+        'owners_claimed' => 0,
     ];
     $stopped = false;
     foreach ($catalogs as $catalog) {
@@ -806,6 +840,9 @@ try {
     out('SHA-256 mismatches: ' . $totals['mismatch']);
     out(($dry ? 'Would copy captions: ' : 'Captions copied: ') . $totals['captions_copied']);
     out('Captions unchanged: ' . $totals['captions_same']);
+    if ($totals['owners_claimed'] > 0) {
+        out(($dry ? 'Would claim: ' : 'Owners claimed: ') . $totals['owners_claimed']);
+    }
     if ($totals['unsafe'] > 0) {
         out('Unsafe paths: ' . $totals['unsafe']);
     }
