@@ -105,10 +105,10 @@ async function loadLibrary(){
    }
    const del=document.createElement('button');del.textContent='Delete';del.dataset.delete=j.id;del.dataset.title=j.display_title||j.title;
    const owner=typeof j.owner_collection==='string'?j.owner_collection:'';
-   const owns=!owner||owner.toLowerCase()===collection.toLowerCase();
+   const owns=owner!==''&&owner.toLowerCase()===collection.toLowerCase();
    if(j.status==='processing'||(!owns&&!window.VIDEO_SUPER)){
     del.disabled=true;
-    if(!owns) del.title='Owned by '+owner;
+    if(j.status!=='processing') del.title=owner?('Owned by '+owner):'This video has no owner';
    }
    actions.append(del);
    tr.append(title,where,status,views,completed,actions);tbody.append(tr);

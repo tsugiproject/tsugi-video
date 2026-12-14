@@ -158,6 +158,7 @@ function dashboard_href(string $tab, string $collection): string
         'files' => 'files.php',
         'jobs' => 'jobs.php',
         'people' => 'people.php',
+        'migrate' => 'migrate.php',
     ];
     $path = '/' . ($pages[$tab] ?? 'library.php');
     if ($collection !== '') {
@@ -285,7 +286,9 @@ function db(): PDO
         $pdo->exec("SET time_zone = '+00:00'");
     }
     static $schema = false;
-    if (!$schema) {
+    // The Migrate page sets this so looking at an older database does not
+    // create tables or add columns. Ordinary requests still apply the schema.
+    if (!$schema && empty($GLOBALS['video_skip_schema'])) {
         apply_schema($pdo);
         ensure_job_columns($pdo);
         ensure_placement_columns($pdo);
@@ -337,8 +340,10 @@ function ensure_job_columns(PDO $pdo): void
         'source_bytes' => 'ALTER TABLE jobs ADD COLUMN source_bytes BIGINT NULL',
         'caption_sha256' => 'ALTER TABLE jobs ADD COLUMN caption_sha256 CHAR(64) NULL',
         'captions_update_at' => 'ALTER TABLE jobs ADD COLUMN captions_update_at DATETIME NULL',
-        'owner_collection' => 'ALTER TABLE jobs ADD COLUMN owner_collection VARCHAR(64) NULL',
     ];
+    // owner_collection is not in this list. A new database gets it from
+    // sql/schema.sql. An older database gets it from the Migrate page, which
+    // is also the only place that fills in historical owners.
     foreach ($add as $name => $statement) {
         if (!isset($names[$name])) {
             $pdo->exec($statement);
@@ -2501,10 +2506,8 @@ function caption_vtt_text(string $contents): string
 }
 
 // Replace one published track. English overwrites captions.vtt from Whisper.
-// $committed is set once the published file is in place, before the job row is touched.
-function save_caption_track(string $id, string $language, string $contents, bool &$committed = false): array
+function save_caption_track(string $id, string $language, string $contents): array
 {
-    $committed = false;
     if (!is_content_id($id)) {
         throw new InvalidArgumentException('Invalid content id');
     }
@@ -2532,7 +2535,6 @@ function save_caption_track(string $id, string $language, string $contents, bool
         @unlink($partial);
         throw new RuntimeException('Could not publish captions');
     }
-    $committed = true;
     note_captions_updated($id);
     return caption_track_info($language);
 }
@@ -2573,7 +2575,8 @@ function caption_file_sha256(string $path): ?string
     return $file === null ? null : $file['sha256'];
 }
 
-// The collection slug stored on the job. Null until some collection creates or claims it.
+// The collection that created this job. Null only on a row that predates
+// ownership, until the Migrate page assigns one.
 /**
  * @param array<string, mixed> $job
  */
@@ -2605,7 +2608,7 @@ function known_collection_slug(string $collection): ?string
     return $slug === '' ? null : $slug;
 }
 
-// True when this collection owns the job, or nobody does yet.
+// True only when this collection created the job. A missing owner is not editable.
 /**
  * @param array<string, mixed> $job
  */
@@ -2615,37 +2618,7 @@ function job_collection_may_update(array $job, string $collection): bool
         return false;
     }
     $owner = job_owner_collection($job);
-    return $owner === null || strcasecmp($owner, $collection) === 0;
-}
-
-// Set the owner only while it is still null.
-// set: this call wrote it. held: this collection already owned it. lost: it does not.
-/**
- * @return 'set'|'held'|'lost'
- */
-function claim_job_owner_result(string $id, string $collection): string
-{
-    $slug = known_collection_slug($collection);
-    if ($slug === null || !is_content_id($id)) {
-        return 'lost';
-    }
-    $statement = db()->prepare('UPDATE jobs SET owner_collection=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND owner_collection IS NULL');
-    $statement->execute([$slug, $id]);
-    if ($statement->rowCount() === 1) {
-        return 'set';
-    }
-    $fresh = job_by_id($id);
-    $owner = $fresh === null ? null : job_owner_collection($fresh);
-    if ($owner !== null && strcasecmp($owner, $slug) === 0) {
-        return 'held';
-    }
-    return 'lost';
-}
-
-// True when this collection owns the job after the attempt, including when it already did.
-function claim_job_owner(string $id, string $collection): bool
-{
-    return claim_job_owner_result($id, $collection) !== 'lost';
+    return $owner !== null && strcasecmp($owner, $collection) === 0;
 }
 
 // The collection a browser or API write is acting as. An empty name uses the
@@ -2694,7 +2667,7 @@ function job_change_allowed(array $job, string $collection): bool
     return $user !== null && user_administers_collection((int) $user['id'], $owner);
 }
 
-// The collection that may change this job. Does not claim a null owner.
+// The collection that may change this job.
 /**
  * @param array<string, mixed> $job
  */
@@ -2704,55 +2677,10 @@ function require_job_editor(array $job, string $collection): string
     if (!job_collection_may_update($job, $acting)) {
         $owner = job_owner_collection($job);
         throw new InvalidArgumentException($owner === null
-            ? 'Open this video from a collection to change it'
+            ? 'This video has no owner'
             : 'Owned by ' . $owner);
     }
     return $acting;
-}
-
-// Claim a null owner. True only when this call wrote the owner.
-// Already owned by this collection is false, so a later failure does not clear it.
-/**
- * @param array<string, mixed> $job
- */
-function claim_unowned_job(array $job, string $acting): bool
-{
-    if (job_owner_collection($job) !== null) {
-        return false;
-    }
-    $result = claim_job_owner_result((string) $job['id'], $acting);
-    if ($result === 'set') {
-        return true;
-    }
-    if ($result === 'held') {
-        return false;
-    }
-    $fresh = job_by_id((string) $job['id']);
-    $owner = $fresh === null ? null : job_owner_collection($fresh);
-    throw new InvalidArgumentException($owner === null
-        ? 'Open this video from a collection to change it'
-        : 'Owned by ' . $owner);
-}
-
-// Drop an owner this request just set, after the change itself failed.
-function release_job_owner(string $id, string $collection): void
-{
-    $slug = known_collection_slug($collection);
-    if ($slug === null || !is_content_id($id)) {
-        return;
-    }
-    $statement = db()->prepare('UPDATE jobs SET owner_collection=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=? AND owner_collection=?');
-    $statement->execute([$id, $slug]);
-}
-
-// Refuse the write unless this collection owns the job or the job has no owner.
-// A null owner is claimed by the collection making the change.
-/**
- * @param array<string, mixed> $job
- */
-function assert_job_update(array $job, string $collection): void
-{
-    claim_unowned_job($job, require_job_editor($job, $collection));
 }
 
 /**
@@ -2790,7 +2718,7 @@ function job_pointer_note(string $collection, array $keys, ?string $owner): stri
     $verb = count($keys) === 1 ? 'points' : 'point';
     $label = count($keys) === 1 ? 'key ' . $shown : 'keys ' . $shown;
     if ($owner === null) {
-        return 'This collection\'s ' . $label . ' ' . $verb . ' at this video, and no collection owns it yet. An update from this collection claims it.';
+        return 'This collection\'s ' . $label . ' ' . $verb . ' at this video. This collection cannot change it.';
     }
     return 'This collection\'s ' . $label . ' ' . $verb . ' at a video owned by ' . $owner . '. This collection cannot change it.';
 }
@@ -2849,13 +2777,11 @@ function published_caption_text_matches(string $id, string $text): bool
 // republishes when the published track is different text. The first time, a
 // file that is already that track is only recorded.
 // $apply false reports without writing.
-// $committed is set once the published file is in place.
 /**
  * @return 'same'|'updated'
  */
-function sync_prepared_captions(string $id, string $path, ?string $storedHash, bool $apply, bool &$committed = false): string
+function sync_prepared_captions(string $id, string $path, ?string $storedHash, bool $apply): string
 {
-    $committed = false;
     $file = caption_file_bytes($path);
     if ($file === null) {
         throw new RuntimeException('Could not read prepared captions');
@@ -2882,7 +2808,7 @@ function sync_prepared_captions(string $id, string $path, ?string $storedHash, b
     if (!$apply) {
         return 'updated';
     }
-    save_caption_track($id, 'en', $text, $committed);
+    save_caption_track($id, 'en', $text);
     store_caption_sha256($id, $hash);
     return 'updated';
 }
@@ -2914,14 +2840,12 @@ function caption_track_target(string $id, string $language): string
     return $real;
 }
 
-function delete_caption_track(string $id, string $language, bool &$committed = false): void
+function delete_caption_track(string $id, string $language): void
 {
-    $committed = false;
     $real = caption_track_target($id, $language);
     if (!unlink($real)) {
         throw new RuntimeException('Could not remove captions');
     }
-    $committed = true;
     note_captions_updated($id);
 }
 
@@ -3041,9 +2965,9 @@ function commit_job(array $prepared, string $collection, string $key): array
 
 /**
  * A file already in a collection folder is the copy the worker reads.
- * The owning collection may update the job. A null owner is claimed by the
- * collection that updates it. Any other collection gets the row unchanged.
- * A finished match keeps its encode. A failed match is queued again.
+ * The owning collection may update the job. Any other collection gets the
+ * row unchanged, and a placement does not change the owner. A finished match
+ * keeps its encode. A failed match is queued again by the owner.
  *
  * @param array{destination:string,stamp:array{size:int,mtime:int,inode:int},id:string,original:string,title:string,captions:bool,wroteFile:bool} $prepared
  * @return array<string, mixed>
@@ -3064,9 +2988,6 @@ function write_job_row(array $prepared, string $collection = ''): array
         if (!job_collection_may_update($existing, $collection)) {
             return $existing;
         }
-        if (job_owner_collection($existing) === null && !claim_job_owner($id, $collection)) {
-            return stored_job($id);
-        }
         $sameCaptions = (int) $existing['captions'] === ($captions ? 1 : 0);
         if ($existing['status'] === 'completed' && $sameCaptions) {
             if (path_in_collections($destination) && (string) $existing['source_path'] !== $destination) {
@@ -3081,8 +3002,12 @@ function write_job_row(array $prepared, string $collection = ''): array
         return stored_job($id);
     }
 
+    $owner = known_collection_slug($collection);
+    if ($owner === null) {
+        throw new InvalidArgumentException('Choose a collection');
+    }
     $statement = db()->prepare('INSERT INTO jobs (id,title,original_name,source_path,source_bytes,captions,owner_collection) VALUES (?,?,?,?,?,?,?)');
-    $statement->execute([$id, $title, $original, $destination, $bytes, $captions ? 1 : 0, known_collection_slug($collection)]);
+    $statement->execute([$id, $title, $original, $destination, $bytes, $captions ? 1 : 0, $owner]);
     return stored_job($id);
 }
 
@@ -3993,9 +3918,8 @@ function update_job(string $id, string $status, string $stage, float $percent, ?
 // A collection file that vanishes does not come through this function, so the
 // published video stays until someone deletes the job on purpose.
 // The caller must refuse a job that is still processing.
-function delete_job(array $job, bool &$started = false): void
+function delete_job(array $job): void
 {
-    $started = false;
     $id = (string) $job['id'];
     if (!is_content_id($id)) {
         throw new InvalidArgumentException('Invalid id');
@@ -4005,7 +3929,6 @@ function delete_job(array $job, bool &$started = false): void
     if ($storage === false) {
         throw new RuntimeException('Storage directory is missing');
     }
-    $started = true;
     foreach (['work', 'media'] as $kind) {
         remove_job_dir($storage, $kind, $id);
         $previous = dirname(content_dir($kind, $id)) . '/' . $id . '.previous';
