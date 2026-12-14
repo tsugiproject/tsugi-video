@@ -1826,8 +1826,12 @@ function format_elapsed(?int $seconds): string
     return sprintf('%d:%02d', $minutes, $rest);
 }
 
-// The logical key this video has in the requested collection. A video with
-// no key in that collection sorts last.
+/**
+ * The logical key this video has in the requested collection. A video with
+ * no key in that collection sorts last.
+ *
+ * @return array{string, list<string>}
+ */
 function job_logical_key_expr(string $collection): array
 {
     return [
@@ -1890,7 +1894,7 @@ function list_jobs(array $options): array
     foreach ($extra as $param) {
         $params[] = $param;
     }
-    $sqlWhere = $where === [] ? '' : 'WHERE ' . implode(' AND ', $where);
+    $sqlWhere = 'WHERE ' . implode(' AND ', $where);
 
     $orderParams = [];
     $nullsLast = '';
