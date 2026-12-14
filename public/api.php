@@ -239,17 +239,38 @@ try {
             fail('Could not read upload');
         }
         $job = visible_job($matches[1]);
-        assert_job_update($job, trim((string) ($_POST['collection'] ?? '')));
-        $language = (string) ($_POST['language'] ?? 'en');
-        $track = save_caption_track($matches[1], $language, $contents);
+        $acting = require_job_editor($job, trim((string) ($_POST['collection'] ?? '')));
+        $language = caption_language((string) ($_POST['language'] ?? 'en'));
+        caption_vtt_text($contents);
+        if ($job['status'] !== 'completed') {
+            throw new InvalidArgumentException('Captions can be added after the video is published');
+        }
+        $claimed = claim_unowned_job($job, $acting);
+        try {
+            $track = save_caption_track($matches[1], $language, $contents);
+        } catch (Throwable $error) {
+            if ($claimed) {
+                release_job_owner($matches[1], $acting);
+            }
+            throw $error;
+        }
         json_out(['track' => $track, 'tracks' => caption_tracks($matches[1])]);
     }
 
     if ($method === 'DELETE' && preg_match('~^/jobs/([a-f0-9]{64})/captions/([a-z]{2,3})$~', $path, $matches)) {
         check_csrf();
         $job = visible_job($matches[1]);
-        assert_job_update($job, posted_collection());
-        delete_caption_track($matches[1], $matches[2]);
+        $acting = require_job_editor($job, posted_collection());
+        caption_track_target($matches[1], $matches[2]);
+        $claimed = claim_unowned_job($job, $acting);
+        try {
+            delete_caption_track($matches[1], $matches[2]);
+        } catch (Throwable $error) {
+            if ($claimed) {
+                release_job_owner($matches[1], $acting);
+            }
+            throw $error;
+        }
         json_out(['deleted' => $matches[2], 'tracks' => caption_tracks($matches[1])]);
     }
 

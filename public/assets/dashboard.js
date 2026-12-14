@@ -350,7 +350,7 @@ async function refreshJobs(){
    const whenCell=datesCell(j);
    const d=document.createElement('td');
    if(j.status==='completed'){const watch=document.createElement('a');watch.href=j.watch_url;watch.target='_blank';watch.rel='noopener';watch.textContent='Watch';d.append(watch,' · ');const embed=document.createElement('a');embed.href=j.embed_url;embed.target='_blank';embed.rel='noopener';embed.textContent='Embed';const pair=document.createElement('span');pair.className='nowrap';pair.append(embed,copyEmbedButton(j.embed_url));d.append(pair,' · ');const caps=document.createElement('a');caps.href=api('/captions.php')+'?id='+encodeURIComponent(j.id)+kept;caps.textContent='Captions';d.append(caps,' · ');}
-   if(j.status==='failed'){const msg=document.createElement('small');msg.textContent=j.error||'Unknown error';d.append(msg);const retry=document.createElement('button');retry.textContent='Retry';retry.onclick=async()=>{await fetch(api('/api/jobs/'+j.id+'/retry'),{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});refreshJobs()};d.append(retry,' ');}
+   if(j.status==='failed'){const msg=document.createElement('small');msg.textContent=j.error||'Unknown error';d.append(msg);const retry=document.createElement('button');retry.textContent='Retry';retry.onclick=async()=>{const response=await fetch(api('/api/jobs/'+j.id+'/retry'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({collection:selectedCollection()})});if(!response.ok){const data=await response.json().catch(()=>({}));alert(data.error||'Retry failed');return;}refreshJobs()};d.append(retry,' ');}
    const details=document.createElement('a');details.href=api('/job.php')+'?id='+encodeURIComponent(j.id)+kept;details.textContent='Details';d.append(details,' · ');const log=document.createElement('a');log.href=api('/api/jobs/'+j.id+'/log');log.target='_blank';log.rel='noopener';log.textContent='Log';d.append(log);
    if(j.status!=='processing'){d.append(' · ');const del=document.createElement('button');del.textContent='Delete';del.dataset.delete=j.id;del.dataset.title=j.display_title||j.title;d.append(del);}
    tr.append(a,b,c,whenCell,d);tbody.append(tr);
@@ -647,7 +647,7 @@ document.querySelector('main').addEventListener('click', async (event) => {
   if (!confirm('Delete "' + title + '"? This removes the published video, the job, and any collection key that points at it. The file in the collection stays.')) return;
   button.disabled = true;
   try {
-    const r = await fetch(api('/api/jobs/' + button.dataset.delete), {method:'DELETE', headers:{'Content-Type':'application/json'}});
+    const r = await fetch(api('/api/jobs/' + button.dataset.delete), {method:'DELETE', headers:{'Content-Type':'application/json'}, body:JSON.stringify({collection:selectedCollection()})});
     const text = await r.text();
     let data = {};
     try { data = JSON.parse(text); } catch { throw new Error((text || 'Delete failed').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240)); }

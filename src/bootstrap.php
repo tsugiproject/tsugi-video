@@ -2658,12 +2658,11 @@ function job_change_allowed(array $job, string $collection): bool
     return $user !== null && user_administers_collection((int) $user['id'], $owner);
 }
 
-// Refuse the write unless this collection owns the job or the job has no owner.
-// A null owner is claimed by the collection making the change.
+// The collection that may change this job. Does not claim a null owner.
 /**
  * @param array<string, mixed> $job
  */
-function assert_job_update(array $job, string $collection): void
+function require_job_editor(array $job, string $collection): string
 {
     $acting = resolve_update_collection($job, $collection);
     if (!job_collection_may_update($job, $acting)) {
@@ -2672,13 +2671,47 @@ function assert_job_update(array $job, string $collection): void
             ? 'Open this video from a collection to change it'
             : 'Owned by ' . $owner);
     }
-    if (job_owner_collection($job) === null && !claim_job_owner((string) $job['id'], $acting)) {
+    return $acting;
+}
+
+// Claim a null owner. True when this call was the one that set it.
+/**
+ * @param array<string, mixed> $job
+ */
+function claim_unowned_job(array $job, string $acting): bool
+{
+    if (job_owner_collection($job) !== null) {
+        return false;
+    }
+    if (!claim_job_owner((string) $job['id'], $acting)) {
         $fresh = job_by_id((string) $job['id']);
         $owner = $fresh === null ? null : job_owner_collection($fresh);
         throw new InvalidArgumentException($owner === null
             ? 'Open this video from a collection to change it'
             : 'Owned by ' . $owner);
     }
+    return true;
+}
+
+// Drop an owner this request just set, after the change itself failed.
+function release_job_owner(string $id, string $collection): void
+{
+    $slug = known_collection_slug($collection);
+    if ($slug === null || !is_content_id($id)) {
+        return;
+    }
+    $statement = db()->prepare('UPDATE jobs SET owner_collection=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=? AND owner_collection=?');
+    $statement->execute([$id, $slug]);
+}
+
+// Refuse the write unless this collection owns the job or the job has no owner.
+// A null owner is claimed by the collection making the change.
+/**
+ * @param array<string, mixed> $job
+ */
+function assert_job_update(array $job, string $collection): void
+{
+    claim_unowned_job($job, require_job_editor($job, $collection));
 }
 
 /**
@@ -2809,7 +2842,7 @@ function sync_prepared_captions(string $id, string $path, ?string $storedHash, b
     return 'updated';
 }
 
-function delete_caption_track(string $id, string $language): void
+function caption_track_target(string $id, string $language): string
 {
     if (!is_content_id($id)) {
         throw new InvalidArgumentException('Invalid content id');
@@ -2833,6 +2866,12 @@ function delete_caption_track(string $id, string $language): void
     if ($real === false || !str_starts_with($real, $realDir . '/')) {
         throw new RuntimeException('Refusing to delete outside the published video');
     }
+    return $real;
+}
+
+function delete_caption_track(string $id, string $language): void
+{
+    $real = caption_track_target($id, $language);
     if (!unlink($real)) {
         throw new RuntimeException('Could not remove captions');
     }

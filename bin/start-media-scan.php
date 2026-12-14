@@ -686,6 +686,15 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                     if ($status === 'queued') {
                         $statement = db()->prepare('UPDATE jobs SET title=?, original_name=? WHERE id=?');
                         $statement->execute([$title, $relative, $hash]);
+                        // The worker reads captions from the collection that holds source_path.
+                        // Point that at this collection's copy, or a claim would publish the other one.
+                        $sourceSlug = collection_slug_of_path($path);
+                        if ($sourceSlug !== null && strcasecmp($sourceSlug, $collection) === 0 && (string) $existing['source_path'] !== $path) {
+                            $size = filesize($path);
+                            $statement = db()->prepare('UPDATE jobs SET source_path=?, source_bytes=? WHERE id=?');
+                            $statement->execute([$path, $size === false ? null : $size, $hash]);
+                            out('source  ' . $collection . '  ' . $relative);
+                        }
                         store_caption_context($hash, $prompt, $rulesText);
                     }
                     store_job_description($hash, $description);
@@ -744,7 +753,7 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         }
 
         $collectionsRel = $place ? $collection . '/' . $relative : null;
-        $queuedJob = enqueue_job_row($path, $relative, $title, true, $collectionsRel, $assign ? $collection : '', $assign ? $key : '');
+        $queuedJob = enqueue_job_row($path, $relative, $title, true, $collectionsRel, $collection, $assign ? $key : '');
         $job = $queuedJob['job'];
         if (job_owner_collection($job) !== null && job_collection_may_update($job, $collection)) {
             store_job_description((string) $job['id'], $description);
