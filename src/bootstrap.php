@@ -263,9 +263,11 @@ function require_mounted_tree(string $path, string $label): void
 
 function mysql_config(): array
 {
-    $mysql = cfg()['mysql'] ?? null;
+    // Tests point this at their own database before the first connection.
+    $override = $GLOBALS['video_mysql'] ?? null;
+    $mysql = is_array($override) ? $override : (cfg()['mysql'] ?? null);
     if (!is_array($mysql) || !is_string($mysql['dsn'] ?? null) || trim($mysql['dsn']) === '' || !isset($mysql['user'], $mysql['password'])) {
-        throw new RuntimeException('Missing mysql config in config.php');
+        throw new RuntimeException(is_array($override) ? 'Missing mysql config for the test database' : 'Missing mysql config in config.php');
     }
     return $mysql;
 }

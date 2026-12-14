@@ -9,13 +9,19 @@ composer phpstan
 
 `composer phpstan` runs PHPStan level 6 with `ci/phpstan.neon`. A clean run prints `No errors`. The run takes a few seconds once PHPStan is installed.
 
+## Unit tests
+
+`composer test` runs PHPUnit. The suite needs MySQL. It creates `tsugi_video_test` on the server named in `config.php` when that account is allowed to, and it does not open the database named there. Each test rolls its rows back.
+
+Set `VIDEO_TEST_MYSQL_DSN`, `VIDEO_TEST_MYSQL_USER`, and `VIDEO_TEST_MYSQL_PASSWORD` to use a different server. The database name has to contain `_test`.
+
 ## What CI runs
 
-`.github/workflows/ci.yml` starts on every push and every pull request. It runs two jobs, PHP 8.4 and PHP 8.5. A failure in one job does not cancel the other.
+`.github/workflows/ci.yml` starts on every push and every pull request. It runs PHPStan and PHPUnit on PHP 8.4 and PHP 8.5. A failure in one job does not cancel the other.
 
-Each job installs that PHP version, runs `composer install`, and runs `composer phpstan`. `ci/phpstan.neon` does not pin a PHP version, so the job analyzes the code as the version it just installed. An 8.5-only function fails the 8.4 job.
+Each PHPStan job installs that PHP version, runs `composer install`, and runs `composer phpstan`. `ci/phpstan.neon` does not pin a PHP version, so the job analyzes the code as the version it just installed. An 8.5-only function fails the 8.4 job. The config reads `bin/`, `public/`, `src/`, and `config.example.php`. Those paths are written relative to this folder. `composer.json` stays in the repository root because Composer only treats a directory as the project when that file is there. `vendor/` is not committed. The cache is `var/phpstan`, which is gitignored.
 
-The config reads `bin/`, `public/`, `src/`, and `config.example.php`. Those paths are written relative to this folder. `composer.json` stays in the repository root because Composer only treats a directory as the project when that file is there. `vendor/` is not committed. The cache is `var/phpstan`, which is gitignored.
+Each PHPUnit job starts MySQL 8.4, installs that PHP version, and runs `composer test` against `tsugi_video_test`.
 
 ## Baseline
 
