@@ -2517,7 +2517,8 @@ function save_caption_track(string $id, string $language, string $contents): arr
     return caption_track_info($language);
 }
 
-// One read. The hash is of these bytes, which are the bytes that get published.
+// One read, capped at the caption limit. The hash is of these bytes, which are
+// the bytes that get published. A longer file is rejected before it is hashed.
 /**
  * @return array{raw:string,sha256:string}|null
  */
@@ -2526,9 +2527,18 @@ function caption_file_bytes(string $path): ?array
     if (!is_file($path) || !is_readable($path)) {
         return null;
     }
-    $raw = file_get_contents($path);
+    $handle = fopen($path, 'rb');
+    if ($handle === false) {
+        return null;
+    }
+    $limit = 2 * 1024 * 1024;
+    $raw = fread($handle, $limit + 1);
+    fclose($handle);
     if (!is_string($raw)) {
         return null;
+    }
+    if (strlen($raw) > $limit) {
+        throw new InvalidArgumentException('Caption file is larger than 2 MB');
     }
     $hash = hash('sha256', $raw);
     if (!preg_match('/^[a-f0-9]{64}$/', $hash)) {

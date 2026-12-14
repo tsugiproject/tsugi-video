@@ -129,6 +129,16 @@ if (caption_file_sha256($captionRoot . '/captions/lesson/missing.vtt') !== null)
 } else {
     echo "OK   missing caption hash\n";
 }
+$bigCaption = $captionRoot . '/captions/lesson/big.vtt';
+$bigHandle = fopen($bigCaption, 'wb');
+if ($bigHandle === false) {
+    echo "FAIL oversized caption setup\n";
+    $failed++;
+} else {
+    fwrite($bigHandle, str_repeat('x', (2 * 1024 * 1024) + 1));
+    fclose($bigHandle);
+    expect_throw('caption larger than 2 MB', static fn () => caption_file_sha256($bigCaption));
+}
 $found = find_prepared_caption($captionRoot . '/lesson/clip.m4v', $captionRoot);
 expect_same('course caption', (string) $found, (string) realpath($captionRoot . '/captions/lesson/clip.vtt'));
 $nested = find_prepared_caption($captionRoot . '/nested/week/clip.m4v', $captionRoot);

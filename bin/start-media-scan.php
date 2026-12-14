@@ -632,10 +632,16 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                 $shown = substr($caption, strlen($courseReal) + 1);
             }
             out('      captions ' . $shown);
-            $captionHash = caption_file_sha256($caption);
-            if ($captionHash === null) {
+            $captionRejected = false;
+            try {
+                $captionHash = caption_file_sha256($caption);
+            } catch (InvalidArgumentException $error) {
+                $captionRejected = true;
+                out('WARN  captions ' . $relative . ' ' . $error->getMessage());
+            }
+            if ($captionHash === null && !$captionRejected) {
                 out('WARN  could not hash captions  ' . $relative);
-            } else {
+            } elseif ($captionHash !== null) {
                 out('      caption ' . $captionHash);
             }
             // A folder upload already stored this file beside the video. A scan of
