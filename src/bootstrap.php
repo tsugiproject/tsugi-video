@@ -1421,11 +1421,23 @@ function job_by_id(string $id): ?array
     return $statement->fetch() ?: null;
 }
 
+// Usage statistics only. This client-supplied header conveys no privileges.
+function is_media_qa_request(): bool
+{
+    return ($_SERVER['HTTP_X_TSUGI_MEDIA_QA'] ?? null) === '1';
+}
+
 // One play of a finished video. Pausing and resuming on the same page does not count again.
 function record_view(string $id): bool
 {
     if (!is_content_id($id)) {
         return false;
+    }
+    if (is_media_qa_request()) {
+        // Preserve the view endpoint's 404 for missing or unfinished jobs.
+        $statement = db()->prepare("SELECT 1 FROM jobs WHERE id = ? AND status = 'completed'");
+        $statement->execute([$id]);
+        return $statement->fetchColumn() !== false;
     }
     $statement = db()->prepare("UPDATE jobs SET views = views + 1 WHERE id = ? AND status = 'completed'");
     $statement->execute([$id]);
@@ -3179,8 +3191,8 @@ function catalog_census_text(array $census): string
     $new = (int) ($census['new'] ?? 0);
     $missing = (int) ($census['missing'] ?? 0);
     $text = $new === 0
-        ? 'No new files by name and length.'
-        : $new . ($new === 1 ? ' file is new or a different length.' : ' files are new or a different length.');
+        ? 'No videos need processing.'
+        : $new . ($new === 1 ? ' video needs processing.' : ' videos need processing.');
     if ($missing > 0) {
         $text .= ' ' . $missing . ' named ' . ($missing === 1 ? 'file is' : 'files are') . ' not in the folder.';
     }

@@ -438,10 +438,27 @@ function refuse_mismatched_collection(string $catalog, ?string $onlyCollection):
     }
 }
 
+function catalog_entry_count(string $catalog): int
+{
+    $text = file_get_contents($catalog);
+    if (!is_string($text)) {
+        return 0;
+    }
+    try {
+        $doc = parse_media_yaml($text);
+    } catch (InvalidArgumentException) {
+        return 0;
+    }
+    if (!isset($doc['entries']) || !is_array($doc['entries'])) {
+        return 0;
+    }
+    return count($doc['entries']);
+}
+
 /**
  * @param array{queued:int,queued_status:int,processing:int,completed:int,failed:int,missing:int,mismatch:int,unsafe:int,skipped:int,captions_copied:int,captions_same:int} $totals
  */
-function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, array &$totals, int &$queuedNow, ?string $onlyCollection): bool
+function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, array &$totals, int &$queuedNow, ?string $onlyCollection, int &$seen, int $videoTotal): bool
 {
     if ($limit > 0 && $totals['queued'] >= $limit) {
         return true;
@@ -501,6 +518,10 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
     $prompt = $built['prompt'];
 
     foreach ($doc['entries'] as $rawRelative => $entry) {
+        $seen++;
+        if ($videoTotal > 0) {
+            out('progress ' . $seen . '/' . $videoTotal);
+        }
         $relative = trim((string) $rawRelative);
         if (!is_array($entry)) {
             out('skip  not an entry  ' . $relative);
@@ -886,12 +907,18 @@ try {
         'captions_copied' => 0,
         'captions_same' => 0,
     ];
+    $videoTotal = 0;
+    foreach ($catalogs as $catalog) {
+        $videoTotal += catalog_entry_count($catalog);
+    }
+    out('videos: ' . $videoTotal);
+    $seen = 0;
     $stopped = false;
     foreach ($catalogs as $catalog) {
         if ($stopped) {
             break;
         }
-        $stopped = ingest_catalog($inbox, $catalog, $dry, $limit, $totals, $queuedNow, $parsed['collection']);
+        $stopped = ingest_catalog($inbox, $catalog, $dry, $limit, $totals, $queuedNow, $parsed['collection'], $seen, $videoTotal);
     }
 
     out('');

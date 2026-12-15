@@ -89,7 +89,7 @@ function showCensus(data){
  if(!census){line.textContent='';return;}
  const fresh=Number(census.new)||0;
  const missing=Number(census.missing)||0;
- let text=fresh===0?'No new files by name and length.':fresh+' '+(fresh===1?'file is':'files are')+' new or a different length.';
+ let text=fresh===0?'No videos need processing.':fresh+' '+(fresh===1?'video needs processing.':'videos need processing.');
  if(missing) text+=' '+missing+' named '+(missing===1?'file is':'files are')+' not in the folder.';
  line.textContent=text;
 }
@@ -114,7 +114,7 @@ function sizeLabel(bytes){
 let browsePath='';
 let browseCollection='';
 let browseTicket=0;
-let mediaScanPath=null;
+let mediaScan=null;
 function savedFolder(collection){
  try{
   const saved=JSON.parse(sessionStorage.getItem('tsugi-video-folder')||'null');
@@ -250,20 +250,18 @@ function showStored(folder, chosen){
    action.append(enqueue,' · ');
   }
   if(entry.name==='media.yaml'){
-   const process=document.createElement('button');
-   process.type='button';
-   process.className='texty';
-   const running=mediaScanPath!==null&&mediaScanPath===entry.path;
-   process.textContent=running?'Processing':'Process';
-   if(running){
-    process.disabled=true;
-    process.classList.add('busy');
-    process.setAttribute('aria-busy','true');
-   }else if(mediaScanPath!==null){
-    process.disabled=true;
-    process.title='A media.yaml scan is already running';
-   }else{
+   // Reattach the live button so polling keeps updating it after navigation.
+   const running=mediaScan && mediaScan.collection===browseCollection && mediaScan.path===entry.path;
+   const process=running?mediaScan.button:document.createElement('button');
+   if(!running){
+    process.type='button';
+    process.className='texty';
+    process.textContent='Process';
     process.dataset.process=entry.path;
+    if(mediaScan){
+     process.disabled=true;
+     process.title='A media.yaml scan is already running';
+    }
    }
    action.append(process,' · ');
   }
@@ -362,8 +360,18 @@ function refresh(){
  if(document.getElementById('files')||document.getElementById('yaml-census')) refreshIncoming();
  if(document.getElementById('jobs')) refreshJobs();
 }
+function scanProgress(text){
+ let last=null;
+ for(const match of text.matchAll(/^progress (\d+)\/(\d+)$/gm)) last=match;
+ if(!last) return '';
+ return last[1]+' of '+last[2];
+}
 function scanMessage(text, running){
- if(running) return 'Scanning media.yaml…';
+ if(running){
+  const progress=scanProgress(text);
+  const head=progress?('Scanning media.yaml, '+progress+'.'):'Scanning media.yaml.';
+  return head+' Once the media.yaml scan process has started, you can close the browser.';
+ }
  const queued=(text.match(/^Queued: (\d+)/m)||[])[1];
  const missing=(text.match(/^Missing files: (\d+)/m)||[])[1];
  const already=Number((text.match(/^Already queued: (\d+)/m)||[])[1]||0)+Number((text.match(/^Already processing: (\d+)/m)||[])[1]||0)+Number((text.match(/^Already completed: (\d+)/m)||[])[1]||0);
@@ -411,16 +419,16 @@ function clearMediaScan(activeButton, restoreLabel){
  }
 }
 async function runMediaScan(collection, path, button, statusEl, busyLabel){
- if(mediaScanPath!==null) return;
+ if(mediaScan!==null) return;
  if(!collection){ if(statusEl) statusEl.textContent='Choose a collection.'; return; }
- mediaScanPath=path;
+ mediaScan={collection, path, button};
  const restoreLabel=button.textContent;
  button.disabled=true;
  button.classList.add('busy');
  button.textContent=busyLabel;
  button.setAttribute('aria-busy','true');
  markMediaScan(button, busyLabel);
- if(statusEl) statusEl.textContent='Scanning media.yaml…';
+ if(statusEl) statusEl.textContent=scanMessage('', true);
  try{
   const started=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/queue'),{
    method:'POST',
@@ -434,13 +442,15 @@ async function runMediaScan(collection, path, button, statusEl, busyLabel){
   while(data.running){
    await new Promise(resolve=>setTimeout(resolve,2000));
    data=await readScan(collection);
+   const progress=scanProgress(data.output||'');
+   if(progress) button.textContent=busyLabel+' · '+progress;
    if(statusEl) statusEl.textContent=scanMessage(data.output||'', true);
   }
   if(statusEl) statusEl.textContent=scanMessage(data.output||'', false);
  }catch(err){
   if(statusEl) statusEl.textContent=err.message;
  }finally{
-  mediaScanPath=null;
+  mediaScan=null;
   clearMediaScan(button, restoreLabel);
   refresh();
  }
@@ -782,7 +792,7 @@ if(enqueueForm) enqueueForm.addEventListener('submit', async (event)=>{
   }
  }
 });
-document.addEventListener('collection-changed', () => { if(document.getElementById('files')) refreshIncoming(); });
+document.addEventListener('collection-changed', refresh);
 const tablist=document.querySelector('.tablist');
 if(tablist){
  tablist.addEventListener('keydown', event=>{
