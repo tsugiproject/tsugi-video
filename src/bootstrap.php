@@ -3179,8 +3179,10 @@ function catalog_census_text(array $census): string
     $new = (int) ($census['new'] ?? 0);
     $missing = (int) ($census['missing'] ?? 0);
     $text = $new === 0
-        ? 'No new files by name and length.'
-        : $new . ($new === 1 ? ' file is new or a different length.' : ' files are new or a different length.');
+        ? 'Every video in media.yaml already has a job with the same length.'
+        : $new . ($new === 1
+            ? ' video in media.yaml has no job yet, or its length has changed.'
+            : ' videos in media.yaml have no job yet, or their length has changed.');
     if ($missing > 0) {
         $text .= ' ' . $missing . ' named ' . ($missing === 1 ? 'file is' : 'files are') . ' not in the folder.';
     }

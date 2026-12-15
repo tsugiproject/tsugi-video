@@ -26,7 +26,7 @@ $tus = tus_running();
         </div>
     <?php endif; ?>
     <div id="yaml-mode"<?= $catalog ? '' : ' hidden' ?>>
-        <p class="muted note">This collection is driven by media.yaml. Process reads the files and encodes videos that have not yet been encoded.</p>
+        <p class="muted note">This collection is driven by media.yaml. Process reads the videos in that file and encodes any that do not already have a job. It can take a while. Once the media.yaml scan process has started, you can close the browser.</p>
         <p id="yaml-census" class="muted note"><?= $census ? e(catalog_census_text($census)) : '' ?></p>
         <div class="form-row">
             <button type="button" id="queue-yaml">Process media.yaml</button>

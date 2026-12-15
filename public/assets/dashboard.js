@@ -89,7 +89,7 @@ function showCensus(data){
  if(!census){line.textContent='';return;}
  const fresh=Number(census.new)||0;
  const missing=Number(census.missing)||0;
- let text=fresh===0?'No new files by name and length.':fresh+' '+(fresh===1?'file is':'files are')+' new or a different length.';
+ let text=fresh===0?'Every video in media.yaml already has a job with the same length.':fresh+' '+(fresh===1?'video in media.yaml has no job yet, or its length has changed.':'videos in media.yaml have no job yet, or their length has changed.');
  if(missing) text+=' '+missing+' named '+(missing===1?'file is':'files are')+' not in the folder.';
  line.textContent=text;
 }
@@ -362,8 +362,18 @@ function refresh(){
  if(document.getElementById('files')||document.getElementById('yaml-census')) refreshIncoming();
  if(document.getElementById('jobs')) refreshJobs();
 }
+function scanProgress(text){
+ let last=null;
+ for(const match of text.matchAll(/^progress (\d+)\/(\d+)$/gm)) last=match;
+ if(!last) return '';
+ return last[1]+' of '+last[2];
+}
 function scanMessage(text, running){
- if(running) return 'Scanning media.yaml…';
+ if(running){
+  const progress=scanProgress(text);
+  const head=progress?('Scanning media.yaml, '+progress+'.'):'Scanning media.yaml.';
+  return head+' Once the media.yaml scan process has started, you can close the browser.';
+ }
  const queued=(text.match(/^Queued: (\d+)/m)||[])[1];
  const missing=(text.match(/^Missing files: (\d+)/m)||[])[1];
  const already=Number((text.match(/^Already queued: (\d+)/m)||[])[1]||0)+Number((text.match(/^Already processing: (\d+)/m)||[])[1]||0)+Number((text.match(/^Already completed: (\d+)/m)||[])[1]||0);
@@ -420,7 +430,7 @@ async function runMediaScan(collection, path, button, statusEl, busyLabel){
  button.textContent=busyLabel;
  button.setAttribute('aria-busy','true');
  markMediaScan(button, busyLabel);
- if(statusEl) statusEl.textContent='Scanning media.yaml…';
+ if(statusEl) statusEl.textContent=scanMessage('', true);
  try{
   const started=await fetch(api('/api/collections/'+encodeURIComponent(collection)+'/queue'),{
    method:'POST',
@@ -434,6 +444,8 @@ async function runMediaScan(collection, path, button, statusEl, busyLabel){
   while(data.running){
    await new Promise(resolve=>setTimeout(resolve,2000));
    data=await readScan(collection);
+   const progress=scanProgress(data.output||'');
+   if(progress) button.textContent=busyLabel+' · '+progress;
    if(statusEl) statusEl.textContent=scanMessage(data.output||'', true);
   }
   if(statusEl) statusEl.textContent=scanMessage(data.output||'', false);
@@ -782,7 +794,7 @@ if(enqueueForm) enqueueForm.addEventListener('submit', async (event)=>{
   }
  }
 });
-document.addEventListener('collection-changed', () => { if(document.getElementById('files')) refreshIncoming(); });
+document.addEventListener('collection-changed', refresh);
 const tablist=document.querySelector('.tablist');
 if(tablist){
  tablist.addEventListener('keydown', event=>{
