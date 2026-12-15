@@ -2402,6 +2402,20 @@ function caption_track_file(string $language): string
     return $language === 'en' ? 'captions.vtt' : 'captions-' . $language . '.vtt';
 }
 
+// The watch page already has this timestamp. A new value is a new caption URL.
+function caption_media_path(string $id, string $file, ?string $updatedAt): string
+{
+    $path = media_public_path($id) . '/' . $file;
+    if ($updatedAt === null || $updatedAt === '') {
+        return $path;
+    }
+    $stamp = preg_replace('/\D+/', '', $updatedAt);
+    if (!is_string($stamp) || $stamp === '') {
+        return $path;
+    }
+    return $path . '?v=' . $stamp;
+}
+
 function caption_tracks(string $id): array
 {
     if (!is_content_id($id)) {
