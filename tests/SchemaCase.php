@@ -95,7 +95,7 @@ abstract class SchemaCase extends \PHPUnit\Framework\TestCase
             if ($target !== 'tsugi_video_test') {
                 throw new InvalidArgumentException('Tests only open the database tsugi_video_test.');
             }
-            if ($application !== null && video_test_database_name($application['dsn']) === $target) {
+            if ($application !== null && video_dsn_database_name($application['dsn']) === $target) {
                 throw new InvalidArgumentException('Refusing to run tests against the database named in config.php.');
             }
             return $mysql;
@@ -184,9 +184,20 @@ abstract class SchemaCase extends \PHPUnit\Framework\TestCase
     }
 }
 
-// The one database the suite may open. A name that merely contains "_test"
-// is still the application database.
+// The database the suite will open. Its name is pasted into CREATE DATABASE,
+// so it has to be a plain identifier. The application database is not.
 function video_test_database_name(string $dsn): string
+{
+    $name = video_dsn_database_name($dsn);
+    if (!preg_match('/^[A-Za-z0-9_]+$/', $name)) {
+        throw new InvalidArgumentException('MySQL DSN database name is not a plain identifier.');
+    }
+    return $name;
+}
+
+// One database name from a DSN. MySQL allows a hyphen here. A second dbname
+// would be the one PDO connects to, so that DSN is rejected.
+function video_dsn_database_name(string $dsn): string
 {
     $count = preg_match_all('/dbname=([^;]*)/', $dsn, $matches);
     if ($count !== 1) {
@@ -194,17 +205,13 @@ function video_test_database_name(string $dsn): string
             ? 'MySQL DSN has no database name.'
             : 'MySQL DSN must name only one database.');
     }
-    $name = $matches[1][0];
-    if (!preg_match('/^[A-Za-z0-9_]+$/', $name)) {
-        throw new InvalidArgumentException('MySQL DSN database name is not a plain identifier.');
-    }
-    return $name;
+    return $matches[1][0];
 }
 
 // config.php keeps its own database. Tests always use tsugi_video_test on that server.
 function video_test_dsn(string $dsn): string
 {
-    if (video_test_database_name($dsn) === 'tsugi_video_test') {
+    if (video_dsn_database_name($dsn) === 'tsugi_video_test') {
         throw new InvalidArgumentException('config.php names tsugi_video_test. Tests will not open that database.');
     }
     $test = preg_replace('/dbname=[^;]*/', 'dbname=tsugi_video_test', $dsn, 1);
