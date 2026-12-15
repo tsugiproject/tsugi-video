@@ -25,6 +25,17 @@ The browser calls `/api/` with the session cookie, and those calls stay inside t
 
 Watch, embed, a collection playlist, a JSON Catalog, HLS, and caption files need no login.
 
+## Automated playback checks
+
+Send `X-Tsugi-Media-QA: 1` on automated requests, including iframe navigations and
+direct `POST /watch/{id}/view` calls. Only the exact string `1` excludes usage.
+A marked player page omits the view URL so the first play sends no telemetry.
+A marked view POST still returns 204 for a completed video and 404 for an
+invalid, missing, or unfinished video, without incrementing views.
+
+The header applies per request. It grants no access and leaves authentication,
+media delivery, and diagnostic and error logging unchanged.
+
 ## Quick start
 
 1. Install PHP 8.1+ with `pdo_mysql`, FFmpeg, FFprobe, whisper.cpp and a Whisper model. See install notes below. Create a MySQL database and set `mysql` in `config.php`.

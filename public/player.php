@@ -116,6 +116,8 @@ $jsonLd = json_encode(
 // Hash of this one block. script-src stays closed to other inline scripts.
 $jsonLdHash = is_string($jsonLd) ? base64_encode(hash('sha256', $jsonLd, true)) : '';
 
+// The browser may omit the page's QA header on the asynchronous view POST.
+header('Vary: X-Tsugi-Media-QA', false);
 header('Referrer-Policy: no-referrer');
 // frame-ancestors * lets other sites embed /embed/{id}. Scripts and media stay on this host.
 // worker-src blob: is the hls.js demuxer worker. Inline handlers are not allowed.
@@ -136,7 +138,7 @@ header("Content-Security-Policy: default-src 'self'; script-src $scriptSrc; work
 <body class="player-page<?= $embed ? ' embed-page' : '' ?>">
 <div class="player-wrap">
     <div class="video-stage">
-    <video id="video" controls playsinline preload="metadata" data-hls="<?= e($hls) ?>" data-view="<?= e(url_path('/watch/' . $id . '/view')) ?>" crossorigin="anonymous">
+    <video id="video" controls playsinline preload="metadata" data-hls="<?= e($hls) ?>"<?php if (!is_media_qa_request()): ?> data-view="<?= e(url_path('/watch/' . $id . '/view')) ?>"<?php endif; ?> crossorigin="anonymous">
         <?php foreach ($tracks as $track): ?>
             <track kind="captions" src="<?= e(url_path(media_public_path($id) . '/' . $track['file'])) ?>" srclang="<?= e($track['language']) ?>" label="<?= e($track['label']) ?>"<?= $track['language'] === $defaultLanguage ? ' default' : '' ?>>
         <?php endforeach; ?>
