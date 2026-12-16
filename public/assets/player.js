@@ -1,4 +1,15 @@
 (() => {
+  // The embed URL is a page in its own window and only the video inside an iframe.
+  if (document.body.classList.contains('embed-page')) {
+    let framed = true;
+    try {
+      framed = window.self !== window.top;
+    } catch (e) {
+      framed = true;
+    }
+    document.body.classList.toggle('embed-standalone', !framed);
+  }
+
   const embedCode = document.getElementById('embed-code');
   if (embedCode) embedCode.addEventListener('click', () => embedCode.select());
 

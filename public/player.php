@@ -34,6 +34,9 @@ $sharePath = $keyedCollection !== ''
     : '/embed/' . $id;
 
 $embed = ($_GET['embed'] ?? '') === '1';
+// A window navigation sends Sec-Fetch-Dest: document. An iframe sends iframe.
+// The player script fixes the class when a browser omits the header.
+$embedStandalone = $embed && strcasecmp((string) ($_SERVER['HTTP_SEC_FETCH_DEST'] ?? ''), 'document') === 0;
 $hls = url_path(media_public_path($id) . '/index.m3u8');
 $tracks = caption_tracks($id);
 $captionUpdated = $job['captions_update_at'] ?? null;
@@ -138,7 +141,7 @@ header("Content-Security-Policy: default-src 'self'; script-src $scriptSrc; work
     <?php endif; ?>
     <link rel="stylesheet" href="<?= e(url_path('/assets/style.css') . '?v=' . (int) filemtime(__DIR__ . '/assets/style.css')) ?>">
 </head>
-<body class="player-page<?= $embed ? ' embed-page' : '' ?>">
+<body class="player-page<?= $embed ? ' embed-page' : '' ?><?= $embedStandalone ? ' embed-standalone' : '' ?>">
 <div class="player-wrap">
     <div class="video-stage">
     <video id="video" controls playsinline preload="metadata" data-hls="<?= e($hls) ?>"<?php if (!is_media_qa_request()): ?> data-view="<?= e(url_path('/watch/' . $id . '/view')) ?>"<?php endif; ?> crossorigin="anonymous">
@@ -147,12 +150,12 @@ header("Content-Security-Policy: default-src 'self'; script-src $scriptSrc; work
         <?php endforeach; ?>
     </video>
     </div>
-    <?php if (!$embed): ?>
-        <div class="player-info">
-            <h1><?= e(display_title($job)) ?></h1>
-            <?php if ($description !== null): ?>
-                <p class="player-description"><?= e($description) ?></p>
-            <?php endif; ?>
+    <div class="player-info">
+        <h1><?= e(display_title($job)) ?></h1>
+        <?php if ($description !== null): ?>
+            <p class="player-description"><?= e($description) ?></p>
+        <?php endif; ?>
+        <?php if (!$embed): ?>
             <?php if ($tracks !== []): ?>
                 <p class="player-captions">Captions:
                     <?php foreach ($tracks as $track): ?>
@@ -164,8 +167,8 @@ header("Content-Security-Policy: default-src 'self'; script-src $scriptSrc; work
                 <summary>Embed this video</summary>
                 <textarea id="embed-code" readonly rows="3">&lt;iframe src="<?= e(public_base_url() . $sharePath) ?>" width="800" height="450" allow="fullscreen" allowfullscreen&gt;&lt;/iframe&gt;</textarea>
             </details>
-        </div>
-    <?php endif; ?>
+        <?php endif; ?>
+    </div>
     <div id="play-error" class="muted"></div>
 </div>
 <script src="<?= e(url_path('/assets/hls.min.js')) ?>"></script>

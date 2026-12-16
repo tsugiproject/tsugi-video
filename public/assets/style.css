@@ -95,3 +95,7 @@ body.player-page{min-height:100vh}
 .embed-reveal summary{cursor:pointer;width:max-content;color:#b1c1d1;font-size:.9rem}
 .embed-reveal summary:hover{color:#f2f4f8}
 .embed-reveal[open] textarea{margin:12px 0 0;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
+body.embed-page:not(.embed-standalone) .player-info{display:none}
+html:has(body.embed-page.embed-standalone),body.embed-page.embed-standalone{height:auto;min-height:100vh;background:#10151d}
+body.embed-page.embed-standalone .player-wrap,body.embed-page.embed-standalone .video-stage{height:auto}
+body.embed-page.embed-standalone video{max-height:90vh;height:auto;aspect-ratio:16/9}
