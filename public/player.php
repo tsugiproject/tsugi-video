@@ -136,7 +136,7 @@ header("Content-Security-Policy: default-src 'self'; script-src $scriptSrc; work
     <?php if (is_string($jsonLd)): ?>
         <script type="application/ld+json"><?= $jsonLd ?></script>
     <?php endif; ?>
-    <link rel="stylesheet" href="<?= e(url_path('/assets/style.css')) ?>">
+    <link rel="stylesheet" href="<?= e(url_path('/assets/style.css') . '?v=' . (int) filemtime(__DIR__ . '/assets/style.css')) ?>">
 </head>
 <body class="player-page<?= $embed ? ' embed-page' : '' ?>">
 <div class="player-wrap">
@@ -149,17 +149,21 @@ header("Content-Security-Policy: default-src 'self'; script-src $scriptSrc; work
     </div>
     <?php if (!$embed): ?>
         <div class="player-info">
-            <h1><?= e($job['title']) ?></h1>
-            <p>Embed this video:</p>
-            <textarea id="embed-code" readonly rows="3">&lt;iframe src="<?= e(public_base_url() . $sharePath) ?>" width="800" height="450" allow="fullscreen" allowfullscreen&gt;&lt;/iframe&gt;</textarea>
-            <p class="muted">HLS playback requires Safari or bundled hls.js for other browsers.</p>
+            <h1><?= e(display_title($job)) ?></h1>
+            <?php if ($description !== null): ?>
+                <p class="player-description"><?= e($description) ?></p>
+            <?php endif; ?>
             <?php if ($tracks !== []): ?>
-                <p>Captions:
+                <p class="player-captions">Captions:
                     <?php foreach ($tracks as $track): ?>
                         <a href="<?= e(url_path(caption_media_path($id, $track['file'], $captionUpdated))) ?>" download="<?= e($track['file']) ?>"><?= e($track['label']) ?></a>
                     <?php endforeach; ?>
                 </p>
             <?php endif; ?>
+            <details class="embed-reveal">
+                <summary>Embed this video</summary>
+                <textarea id="embed-code" readonly rows="3">&lt;iframe src="<?= e(public_base_url() . $sharePath) ?>" width="800" height="450" allow="fullscreen" allowfullscreen&gt;&lt;/iframe&gt;</textarea>
+            </details>
         </div>
     <?php endif; ?>
     <div id="play-error" class="muted"></div>
