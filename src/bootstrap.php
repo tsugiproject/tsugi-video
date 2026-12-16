@@ -132,19 +132,20 @@ function url_path(string $path): string
 
 // Favicon set. Paths go through url_path so a subdirectory install still finds them.
 // Manifest icon paths stay relative to site.webmanifest.
+// Ubuntu Apache aliases /icons/ to /usr/share/apache2/icons/, so these live under /assets/icons/.
 function favicon_tags(): void
 {
     $href = static fn (string $path): string => e(url_path($path));
     $lines = [
         '<link rel="icon" href="' . $href('/favicon.ico') . '" sizes="16x16 32x32 48x48 64x64 256x256">',
-        '<link rel="icon" type="image/png" sizes="16x16" href="' . $href('/icons/favicon-16.png') . '">',
-        '<link rel="icon" type="image/png" sizes="32x32" href="' . $href('/icons/favicon-32.png') . '">',
-        '<link rel="icon" type="image/png" sizes="48x48" href="' . $href('/icons/favicon-48.png') . '">',
-        '<link rel="icon" type="image/svg+xml" sizes="any" href="' . $href('/icons/favicon.svg') . '">',
-        '<link rel="apple-touch-icon" sizes="152x152" href="' . $href('/icons/apple-touch-icon-152.png') . '">',
-        '<link rel="apple-touch-icon" sizes="167x167" href="' . $href('/icons/apple-touch-icon-167.png') . '">',
+        '<link rel="icon" type="image/png" sizes="16x16" href="' . $href('/assets/icons/favicon-16.png') . '">',
+        '<link rel="icon" type="image/png" sizes="32x32" href="' . $href('/assets/icons/favicon-32.png') . '">',
+        '<link rel="icon" type="image/png" sizes="48x48" href="' . $href('/assets/icons/favicon-48.png') . '">',
+        '<link rel="icon" type="image/svg+xml" sizes="any" href="' . $href('/assets/icons/favicon.svg') . '">',
+        '<link rel="apple-touch-icon" sizes="152x152" href="' . $href('/assets/icons/apple-touch-icon-152.png') . '">',
+        '<link rel="apple-touch-icon" sizes="167x167" href="' . $href('/assets/icons/apple-touch-icon-167.png') . '">',
         '<link rel="apple-touch-icon" sizes="180x180" href="' . $href('/apple-touch-icon.png') . '">',
-        '<link rel="mask-icon" href="' . $href('/icons/safari-pinned-tab.svg') . '" color="#002e79">',
+        '<link rel="mask-icon" href="' . $href('/assets/icons/safari-pinned-tab.svg') . '" color="#002e79">',
         '<link rel="manifest" href="' . $href('/site.webmanifest') . '">',
         '<meta name="theme-color" content="#002e79">',
         '<meta name="application-name" content="Tsugi Video">',

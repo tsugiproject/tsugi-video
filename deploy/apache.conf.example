@@ -12,6 +12,7 @@
     # refuses /api/, writes, and Basic authentication on video.tsugi.org.
     ServerAlias video-manage.tsugi.org
     DocumentRoot /var/www/video-server/public
+    # mod_alias maps /icons/ to /usr/share/apache2/icons/. App icons stay under /assets/icons/.
     <Directory /var/www/video-server/public>
         Require all granted
         AllowOverride All
