@@ -71,6 +71,7 @@ if ($seconds !== null && $seconds > 0) {
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <?php if ($active): ?><meta http-equiv="refresh" content="5"><?php endif; ?>
     <title>Video Server · <?= e(display_title($job)) ?></title>
+    <?php favicon_tags(); ?>
     <link rel="stylesheet" href="<?= e(url_path('/assets/style.css')) ?>?v=<?= (int) filemtime(__DIR__ . '/assets/style.css') ?>">
 </head>
 <body>

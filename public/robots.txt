@@ -1,0 +1,4 @@
+# Watch, embed, and playlists stay public for courses. Crawlers are not
+# the audience, and following those links walks the HLS tree.
+User-agent: *
+Disallow: /

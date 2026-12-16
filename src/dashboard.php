@@ -71,6 +71,7 @@ function dashboard_begin(string $tab): array
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Video Server · <?= e($title) ?></title>
+    <?php favicon_tags(); ?>
     <link rel="stylesheet" href="<?= e(url_path('/assets/style.css')) ?>?v=<?= (int) filemtime(__DIR__ . '/../public/assets/style.css') ?>">
     <?php if ($tab === 'upload' && tus_running()): ?>
         <link rel="stylesheet" href="<?= e(url_path('/assets/uppy.min.css')) ?>?v=<?= (int) filemtime(__DIR__ . '/../public/assets/uppy.min.css') ?>">

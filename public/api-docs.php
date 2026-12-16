@@ -12,6 +12,7 @@ $play = public_base_url();
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Video Server · API</title>
+    <?php favicon_tags(); ?>
     <link rel="stylesheet" href="<?= e(url_path('/assets/style.css')) ?>?v=<?= (int) filemtime(__DIR__ . '/assets/style.css') ?>">
     <style>
         .example{background:#101820;border-radius:10px;overflow:hidden;margin:10px 0 8px}

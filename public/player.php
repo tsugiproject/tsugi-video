@@ -132,6 +132,7 @@ header("Content-Security-Policy: default-src 'self'; script-src $scriptSrc; work
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= e($job['title']) ?></title>
+    <?php favicon_tags(); ?>
     <?php if (is_string($jsonLd)): ?>
         <script type="application/ld+json"><?= $jsonLd ?></script>
     <?php endif; ?>

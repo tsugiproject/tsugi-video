@@ -82,6 +82,7 @@ header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-sr
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= e($current['display_title'] ?? $playlist['collection']) ?></title>
+    <?php favicon_tags(); ?>
     <link rel="stylesheet" href="<?= e(url_path('/assets/style.css') . '?v=' . (int) filemtime(__DIR__ . '/assets/style.css')) ?>">
 </head>
 <body class="playlist-page">
