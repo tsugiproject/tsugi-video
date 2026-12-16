@@ -24,8 +24,6 @@ if ($scan && $files === []) {
         $error = $failure->getMessage();
     }
 }
-$shown = $result === null ? [] : array_slice($result['groups'], 0, 100);
-
 $state = dashboard_begin('server');
 $collection = $state['collection'];
 $again = ['scan' => '1'];
@@ -63,13 +61,10 @@ $closeHref = dashboard_href('server', $collection);
                     echo '. ' . (int) $result['omitted'] . ' more did not fit in the summary.';
                 }
             ?></p>
-            <?php if (count($result['groups']) > count($shown)): ?>
-                <p class="muted">Showing <?= count($shown) ?> of <?= count($result['groups']) ?> paths.</p>
-            <?php endif; ?>
             <table>
                 <thead><tr><th>Status</th><th>Count</th><th>Method</th><th>Path</th><th>Last</th></tr></thead>
                 <tbody>
-                    <?php foreach ($shown as $hit): ?>
+                    <?php foreach ($result['groups'] as $hit): ?>
                         <tr>
                             <td<?= $hit['status'] >= 500 ? ' class="status-failed"' : '' ?>><?= (int) $hit['status'] ?></td>
                             <td><?= (int) $hit['count'] ?></td>
