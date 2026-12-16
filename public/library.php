@@ -11,7 +11,7 @@ $catalogUrl = $dashboard['collection'] === ''
     ? ''
     : public_url('/watch/' . rawurlencode($dashboard['collection']) . '/catalog.json');
 ?>
-<p class="muted note">Videos in the collection selected above. Previous and Next stay on that collection.<?php if ($catalogUrl !== ''): ?> <a href="<?= e($catalogUrl) ?>" target="_blank" rel="noopener">JSON Catalog</a> <button type="button" class="texty" data-copy="<?= e($catalogUrl) ?>" title="Copy catalog link" aria-label="Copy catalog link">Copy</button><?php endif; ?></p>
+<p class="muted note"><span id="library-count">Videos</span> in the collection selected above. Previous and Next stay on that collection.<?php if ($catalogUrl !== ''): ?> <a href="<?= e($catalogUrl) ?>" target="_blank" rel="noopener">JSON Catalog</a> <button type="button" class="texty" data-copy="<?= e($catalogUrl) ?>" title="Copy catalog link" aria-label="Copy catalog link">Copy</button><?php endif; ?></p>
 <div class="form-row library-tools">
     <label>Search
         <input id="library-search" type="search" placeholder="Title, file, key, tag, or SHA-256">

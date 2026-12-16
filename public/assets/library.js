@@ -36,7 +36,15 @@ function libraryHref(page, id){
  if(collection) params.set('collection', collection);
  return api('/'+page+'?'+params.toString());
 }
+function showLibraryCount(counts){
+ const el=document.getElementById('library-count');
+ if(!el) return;
+ if(!counts){el.textContent='Videos';return;}
+ const n=['queued','processing','completed','failed'].reduce((sum,key)=>sum+(Number(counts[key])||0),0);
+ el.textContent=n.toLocaleString()+(n===1?' video':' videos');
+}
 function libraryEmpty(message){
+ showLibraryCount(null);
  const tbody=document.getElementById('library');
  if(!tbody) return;
  tbody.replaceChildren();
@@ -68,6 +76,7 @@ async function loadLibrary(){
   const data=await r.json();
   const jobs=data.jobs||[];
   const total=data.total||0;
+  showLibraryCount(data.counts);
   const tbody=document.getElementById('library');
   tbody.replaceChildren();
   if(!jobs.length && libraryPage>0 && total>0){libraryPage=Math.max(0,Math.ceil(total/libraryPageSize)-1);return loadLibrary();}
