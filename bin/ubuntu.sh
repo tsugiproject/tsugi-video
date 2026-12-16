@@ -153,6 +153,18 @@ if command -v a2enmod >/dev/null 2>&1 && command -v apache2ctl >/dev/null 2>&1; 
     else
         problem "apache php" "libapache2-mod-php is installed but the module is not loaded"
     fi
+    # The Server tab reads /var/log/apache2 as www-data. Those files are
+    # root:adm and mode 640, so the scan finds nothing until www-data is in
+    # adm. Rotated logs stay in that group, so this keeps working.
+    if id www-data >/dev/null 2>&1 && getent group adm >/dev/null; then
+        if id -nG www-data | grep -qw adm; then
+            check "apache log group"
+        else
+            usermod -aG adm www-data
+            fixed "apache log group" "www-data added to adm"
+            apache_changed=1
+        fi
+    fi
     if [[ "$apache_changed" -eq 1 ]]; then
         apache2ctl graceful
         fixed "apache" reloaded
