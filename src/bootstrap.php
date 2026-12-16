@@ -157,6 +157,8 @@ function dashboard_href(string $tab, string $collection): string
         'upload' => 'upload.php',
         'files' => 'files.php',
         'jobs' => 'jobs.php',
+        'logs' => 'logs.php',
+        'server' => 'server.php',
         'people' => 'people.php',
         'migrate' => 'migrate.php',
     ];
@@ -4450,6 +4452,8 @@ function apply_caption_replacements(string $path, string $rulesText): int
     return $count;
 }
 
+require_once __DIR__ . '/logs.php';
+require_once __DIR__ . '/apache.php';
 require_once __DIR__ . '/tus.php';
 
 redirect_playback_to_public_host();

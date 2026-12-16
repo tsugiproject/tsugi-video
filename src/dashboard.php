@@ -48,6 +48,8 @@ function dashboard_begin(string $tab): array
         'library' => 'Library',
         'people' => 'People',
         'migrate' => 'Migrate',
+        'logs' => 'Logs',
+        'server' => 'Server',
     ];
     $title = $titles[$tab] ?? 'Dashboard';
     $tabs = [
@@ -55,8 +57,10 @@ function dashboard_begin(string $tab): array
         'files' => 'Files',
         'upload' => 'Bulk Upload',
         'jobs' => 'Jobs',
+        'logs' => 'Logs',
     ];
     if (actor_is_super()) {
+        $tabs['server'] = 'Server';
         $tabs['people'] = 'People';
         $tabs['migrate'] = 'Migrate';
     }
@@ -85,7 +89,7 @@ function dashboard_begin(string $tab): array
                 <a role="tab" id="tab-<?= e($name) ?>" href="<?= e(dashboard_href($name, $collection)) ?>" aria-selected="<?= $name === $tab ? 'true' : 'false' ?>"<?= $name === $tab ? ' aria-current="page"' : '' ?>><?= e($label) ?></a>
             <?php endforeach; ?>
         </div>
-        <?php if ($tab !== 'people' && $tab !== 'migrate'): ?>
+        <?php if (!in_array($tab, ['people', 'migrate', 'server'], true)): ?>
         <div class="collection-bar">
             <label>Collection
                 <select name="collection" form="upload" <?= $choices === [] ? 'disabled' : 'required' ?>>

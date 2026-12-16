@@ -43,6 +43,9 @@ return [
         'whisper' => 'whisper-cli',
         'whisper_model' => __DIR__ . '/models/ggml-base.en.bin',
         'lock_file' => __DIR__ . '/var/worker.lock',
+        // Combined access log, or a directory of them. Empty checks
+        // /var/log/apache2, /var/logs/apache2, then MAMP's logs.
+        'apache_access_log' => '',
     ],
     'video' => [
         'heights' => [1080, 720, 360], // rungs taller than the source are skipped

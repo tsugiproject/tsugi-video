@@ -6,7 +6,7 @@ require_once dirname(__DIR__) . '/src/bootstrap.php';
 admin_auth();
 
 $tab = trim((string) ($_GET['tab'] ?? ''));
-if (($tab === 'people' || $tab === 'migrate') && !actor_is_super()) {
+if (in_array($tab, ['people', 'migrate', 'server'], true) && !actor_is_super()) {
     $tab = 'library';
 }
 $collection = dashboard_return_collection((string) ($_GET['collection'] ?? ''));
