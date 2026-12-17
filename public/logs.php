@@ -93,9 +93,6 @@ $showCollection = $collection === '';
         <a role="tab" href="<?= e(server_log_href($collection, $filter)) ?>" aria-selected="<?= $filter === $kind ? 'true' : 'false' ?>"><?= e($label) ?> (<?= (int) $counts[$filter] ?>)</a>
     <?php endforeach; ?>
 </div>
-<?php if ($kind === 'processes'): ?>
-    <p class="muted">A media scan log does not appear until that Process run is done.</p>
-<?php endif; ?>
 <?php if ($asked && $open === null): ?>
     <p class="status-failed">That log is not on disk.</p>
 <?php elseif ($open !== null): ?>

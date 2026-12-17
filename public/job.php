@@ -97,6 +97,7 @@ if ($seconds !== null && $seconds > 0) {
             <tr><th>Progress</th><td><?= round((float) $job['progress']) ?>%<div class="progress"><span style="width:<?= e((string) max(0, min(100, (float) $job['progress']))) ?>%"></span></div></td></tr>
             <tr><th>Duration</th><td><?= e($clock) ?></td></tr>
             <tr><th>Views</th><td><?= e(number_format((int) ($job['views'] ?? 0))) ?></td></tr>
+            <tr><th>Last viewed</th><td><?php if (empty($job['last_viewed_at'])): ?>—<?php else: ?><time data-utc="<?= e((string) $job['last_viewed_at']) ?>"><?= e((string) $job['last_viewed_at']) ?></time><?php endif; ?></td></tr>
             <tr><th>Caption SHA-256</th><td class="sha"><?= e(job_caption_sha256($job) ?? '—') ?></td></tr>
             <tr><th>Captions updated</th><td><time data-utc="<?= e((string) ($job['captions_update_at'] ?? '')) ?>"><?= e($job['captions_update_at'] ?: '—') ?></time></td></tr>
             <?php if ((string) ($job['error'] ?? '') !== ''): ?>
@@ -163,7 +164,7 @@ if ($seconds !== null && $seconds > 0) {
             <a href="<?= e(url_path('/api/jobs/' . $id . '/log')) ?>" target="_blank" rel="noopener">Log</a>
             <?php if ($job['status'] !== 'processing' && $canDelete): ?>
                 ·
-                <button type="button" id="delete" data-title="<?= e(display_title($job)) ?>">Delete</button>
+                <button type="button" id="delete" data-title="<?= e(display_title($job)) ?>" data-views="<?= (int) ($job['views'] ?? 0) ?>" data-last-viewed="<?= e((string) ($job['last_viewed_at'] ?? '')) ?>">Delete</button>
             <?php endif; ?>
         </p>
         <?php if ($active): ?><p class="muted">This page refreshes every 5 seconds while the job is queued or processing.</p><?php endif; ?>

@@ -77,6 +77,17 @@ button.busy{display:inline-flex;align-items:center;gap:.45em}
 button.busy::before{content:"";width:.85em;height:.85em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
 button.texty.busy:disabled{opacity:.85;cursor:wait}
 #enqueue-dialog button:disabled{opacity:.7;cursor:not-allowed}
+#delete-dialog{border:1px solid #e0e6ed;border-radius:12px;padding:20px;max-width:34rem;width:calc(100% - 32px)}
+#delete-dialog::backdrop{background:rgba(16,24,40,.45)}
+#delete-dialog h3{margin:0 0 10px;font-size:1.15rem}
+#delete-dialog .delete-stats{margin:0 0 8px;font-size:1.02rem}
+#delete-dialog .delete-consequence{margin:0 0 12px}
+#delete-dialog .delete-server{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+#delete-dialog label{margin-top:12px}
+#delete-dialog input{width:100%}
+#delete-dialog .form-row{justify-content:flex-end;margin-top:16px}
+#delete-dialog [data-confirm]{background:#b42318}
+#delete-dialog [data-confirm]:disabled{opacity:.45;cursor:not-allowed}
 .key-replace{color:#9a6700;margin:8px 0 0}
 .key-replace[hidden]{display:none}
 .owner-note{margin:0 0 16px;padding:10px 12px;background:#fff8e6;border:1px solid #f0d48a;border-radius:8px}

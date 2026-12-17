@@ -97,6 +97,7 @@ async function loadLibrary(){
    else slotLines(where,j);
    const status=document.createElement('td');status.textContent=j.status;if(j.status==='failed')status.className='status-failed';
    const views=document.createElement('td');views.className='nowrap';views.textContent=Number(j.views||0).toLocaleString();
+   if(j.last_viewed_at){const seen=document.createElement('small');seen.textContent=ago(j.last_viewed_at);views.append(seen);}
    const completed=document.createElement('td');
    completed.className='nowrap';
    completed.textContent=j.status==='completed'?when(j.finished_at):'—';
@@ -112,7 +113,7 @@ async function loadLibrary(){
     const caps=document.createElement('a');caps.href=libraryHref('captions.php', j.id);caps.textContent='Captions';
     actions.append(watch,' · ',pair,' · ',caps,' · ');
    }
-   const del=document.createElement('button');del.textContent='Delete';del.dataset.delete=j.id;del.dataset.title=j.display_title||j.title;
+   const del=document.createElement('button');del.textContent='Delete';del.dataset.delete=j.id;del.dataset.title=j.display_title||j.title;del.dataset.views=String(Number(j.views||0));del.dataset.lastViewed=j.last_viewed_at||'';
    const owner=typeof j.owner_collection==='string'?j.owner_collection:'';
    const owns=owner!==''&&owner.toLowerCase()===collection.toLowerCase();
    if(j.status==='processing'||(!owns&&!window.VIDEO_SUPER)){
@@ -140,8 +141,7 @@ if(libraryNext) libraryNext.addEventListener('click',()=>{libraryPage+=1;loadLib
 document.querySelector('main').addEventListener('click', async (event) => {
   const button = event.target.closest('#panel-library button[data-delete]');
   if (!button) return;
-  const title = button.dataset.title || 'this video';
-  if (!confirm('Delete "' + title + '"? This removes the original, the published files, the job, and any collection key that points at it.')) return;
+  if (!(await confirmVideoDelete(button, 'This removes the original, the published files, the job, and any collection key that points at it.'))) return;
   button.disabled = true;
   try {
     const r = await fetch(api('/api/jobs/' + button.dataset.delete), {method:'DELETE', headers:{'Content-Type':'application/json'}, body:JSON.stringify({collection: libraryCollection()})});

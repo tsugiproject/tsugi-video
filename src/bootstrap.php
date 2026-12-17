@@ -365,6 +365,7 @@ function ensure_job_columns(PDO $pdo): void
         'description' => 'ALTER TABLE jobs ADD COLUMN description TEXT NULL',
         'tags' => 'ALTER TABLE jobs ADD COLUMN tags TEXT NULL',
         'views' => 'ALTER TABLE jobs ADD COLUMN views INT NOT NULL DEFAULT 0',
+        'last_viewed_at' => 'ALTER TABLE jobs ADD COLUMN last_viewed_at DATETIME NULL',
         'source_bytes' => 'ALTER TABLE jobs ADD COLUMN source_bytes BIGINT NULL',
         'caption_sha256' => 'ALTER TABLE jobs ADD COLUMN caption_sha256 CHAR(64) NULL',
         'captions_update_at' => 'ALTER TABLE jobs ADD COLUMN captions_update_at DATETIME NULL',
@@ -1465,7 +1466,7 @@ function record_view(string $id): bool
         $statement->execute([$id]);
         return $statement->fetchColumn() !== false;
     }
-    $statement = db()->prepare("UPDATE jobs SET views = views + 1 WHERE id = ? AND status = 'completed'");
+    $statement = db()->prepare("UPDATE jobs SET views = views + 1, last_viewed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'completed'");
     $statement->execute([$id]);
     return $statement->rowCount() === 1;
 }
@@ -1492,6 +1493,7 @@ function public_job(array $job): array
         'started_at' => $job['started_at'],
         'finished_at' => $job['finished_at'],
         'views' => (int) ($job['views'] ?? 0),
+        'last_viewed_at' => ($job['last_viewed_at'] ?? null) ?: null,
         'embed_url' => $url . '/embed/' . $job['id'],
         'watch_url' => $url . '/watch/' . $job['id'],
         'hls_url' => $job['status'] === 'completed' ? $url . media_public_path($job['id']) . '/index.m3u8' : null,
@@ -2063,7 +2065,7 @@ function collection_playlist(string $name): ?array
     if (!is_string($collection)) {
         return null;
     }
-    $statement = db()->prepare('SELECT p.logical_key, j.id, j.title, j.description, j.tags, j.original_name, j.status, j.stage, j.progress, j.duration, j.captions, j.error, j.created_at, j.started_at, j.finished_at, j.updated_at, j.views FROM placements p JOIN jobs j ON j.id = p.job_id WHERE p.collection = ? AND j.status = ? ORDER BY p.logical_key');
+    $statement = db()->prepare('SELECT p.logical_key, j.id, j.title, j.description, j.tags, j.original_name, j.status, j.stage, j.progress, j.duration, j.captions, j.error, j.created_at, j.started_at, j.finished_at, j.updated_at, j.views, j.last_viewed_at FROM placements p JOIN jobs j ON j.id = p.job_id WHERE p.collection = ? AND j.status = ? ORDER BY p.logical_key');
     $statement->execute([$collection, 'completed']);
     $url = public_base_url();
     $videos = [];
@@ -2092,6 +2094,7 @@ function collection_playlist(string $name): ?array
             'finished_at' => $row['finished_at'],
             'updated_at' => $row['updated_at'],
             'views' => (int) ($row['views'] ?? 0),
+            'last_viewed_at' => ($row['last_viewed_at'] ?? null) ?: null,
         ];
     }
     return ['collection' => $collection, 'videos' => $videos];
