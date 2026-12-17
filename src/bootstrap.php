@@ -1753,10 +1753,12 @@ function assign_placement(string $jobId, string $collection, string $key): array
         $previous = $existing->fetchColumn();
         $statement = db()->prepare('INSERT INTO placements (collection, logical_key, job_id) VALUES (?,?,?) AS new ON DUPLICATE KEY UPDATE job_id = new.job_id, updated_at = CURRENT_TIMESTAMP');
         $statement->execute([$collection, $key, $jobId]);
+        $hadKey = is_string($previous) && $previous !== '';
         return [
             'collection' => $collection,
             'logical_key' => $key,
-            'replaced' => is_string($previous) && $previous !== $jobId,
+            'created' => !$hadKey,
+            'replaced' => $hadKey && $previous !== $jobId,
         ];
     });
 }
@@ -2995,7 +2997,7 @@ function prepare_job_file(string $source, string $original, string $title, bool 
  * The job row and its logical key commit together. A new copy is removed if that commit fails.
  *
  * @param array{destination:string,stamp:array{size:int,mtime:int,inode:int},id:string,original:string,title:string,captions:bool,wroteFile:bool} $prepared
- * @return array{job:array<string,mixed>,placement:?array{collection:string,logical_key:string,replaced:bool}}
+ * @return array{job:array<string,mixed>,placement:?array{collection:string,logical_key:string,created:bool,replaced:bool}}
  */
 function commit_job(array $prepared, string $collection, string $key): array
 {
@@ -3072,7 +3074,7 @@ function write_job_row(array $prepared, string $collection = ''): array
 /**
  * Queue a collection file and point its logical key at the job, in one commit.
  *
- * @return array{job:array<string,mixed>,placement:?array{collection:string,logical_key:string,replaced:bool}}
+ * @return array{job:array<string,mixed>,placement:?array{collection:string,logical_key:string,created:bool,replaced:bool}}
  */
 function enqueue_job_row(string $source, string $original, string $title, bool $captions, ?string $collectionsRel, string $collection, string $key): array
 {

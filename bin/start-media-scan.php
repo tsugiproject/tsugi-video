@@ -18,6 +18,68 @@ function out(string $line): void
     flush();
 }
 
+// A second collection's key is the line that matters. The owner already knows
+// its own key, so an unchanged key on the owning collection stays quiet.
+function key_owner_suffix(?string $owner, bool $mayUpdate): string
+{
+    if ($mayUpdate) {
+        return '';
+    }
+    if ($owner === null || $owner === '') {
+        return '  no owner';
+    }
+    return '  owned by ' . $owner;
+}
+
+/**
+ * @param array{collection:string,logical_key:string,created?:bool,replaced:bool} $moved
+ */
+function out_key_result(array $moved, ?string $owner, bool $mayUpdate): bool
+{
+    $label = $moved['collection'] . '/' . $moved['logical_key'];
+    $suffix = key_owner_suffix($owner, $mayUpdate);
+    if (!empty($moved['created'])) {
+        out('key  added ' . $label . '  points at this video' . $suffix);
+        return true;
+    }
+    if ($moved['replaced']) {
+        out('key  ' . $label . '  now points at this video' . $suffix);
+        return true;
+    }
+    if (!$mayUpdate) {
+        out('key  ' . $label . '  already points at this video' . $suffix);
+        return true;
+    }
+    return false;
+}
+
+function out_existing_key(bool $dry, bool $assign, string $collection, string $key, string $hash, ?string $owner, bool $mayUpdate): bool
+{
+    if (!$assign || $collection === '' || $key === '') {
+        return false;
+    }
+    if (!$dry) {
+        return out_key_result(assign_placement($hash, $collection, $key), $owner, $mayUpdate);
+    }
+    $placed = placement_job($collection, $key);
+    $placedId = is_array($placed) ? (string) ($placed['id'] ?? '') : '';
+    $label = $collection . '/' . $key;
+    $suffix = key_owner_suffix($owner, $mayUpdate);
+    if ($placedId === '') {
+        out('key  would add ' . $label . '  points at this video' . $suffix);
+        return true;
+    }
+    if ($placedId !== $hash) {
+        out('key  would move ' . $label . '  to this video' . $suffix);
+        return true;
+    }
+    if (!$mayUpdate) {
+        out('key  ' . $label . '  already points at this video' . $suffix);
+        return true;
+    }
+    return false;
+}
+
 function usage(): void
 {
     echo <<<TXT
@@ -36,7 +98,9 @@ dashboard passes the selected collection folder.
 A completed video is not encoded again. The scan keeps the SHA-256 of that
 captions file. When the file changes, the owning collection's new captions
 are copied onto the published video. Another collection can add its own key
-and cannot change the video. The collection that created the job keeps it.
+and cannot change the video. The log says when that key is added, or when it
+already points at the existing video, and that the captions were left alone.
+The collection that created the job keeps it.
 
 A run only reports what it would queue or which captions it would copy.
 Pass --enqueue to queue videos and to copy changed captions.
@@ -456,7 +520,7 @@ function catalog_entry_count(string $catalog): int
 }
 
 /**
- * @param array{queued:int,queued_status:int,processing:int,completed:int,failed:int,missing:int,mismatch:int,unsafe:int,skipped:int,captions_copied:int,captions_same:int} $totals
+ * @param array{queued:int,queued_status:int,processing:int,completed:int,failed:int,missing:int,mismatch:int,unsafe:int,skipped:int,captions_copied:int,captions_same:int,captions_left:int} $totals
  */
 function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, array &$totals, int &$queuedNow, ?string $onlyCollection, int &$seen, int $videoTotal): bool
 {
@@ -715,6 +779,7 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                 };
                 if ($status === 'failed') {
                     // A free key can point at this video. A key that already names another video stays there.
+                    $saidKey = false;
                     if ($assign) {
                         $placed = placement_job($collection, $key);
                         $placedId = is_array($placed) ? (string) ($placed['id'] ?? '') : '';
@@ -722,13 +787,25 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                             $placedCollection = (string) ($placed['collection'] ?? $collection);
                             $placedKey = (string) ($placed['logical_key'] ?? $key);
                             out('WARN  left ' . $placedCollection . '/' . $placedKey . ' pointing at the existing video  ' . $relative);
-                        } elseif ($placedId === '' && !$dry) {
-                            assign_placement($hash, $collection, $key);
+                        } elseif ($placedId === $hash) {
+                            $saidKey = out_key_result([
+                                'collection' => (string) ($placed['collection'] ?? $collection),
+                                'logical_key' => (string) ($placed['logical_key'] ?? $key),
+                                'created' => false,
+                                'replaced' => false,
+                            ], $owner, $mayUpdate);
+                        } elseif ($dry) {
+                            out('key  would add ' . $collection . '/' . $key . '  points at this video' . key_owner_suffix($owner, $mayUpdate));
+                            $saidKey = true;
+                        } else {
+                            $saidKey = out_key_result(assign_placement($hash, $collection, $key), $owner, $mayUpdate);
                         }
                     }
                     $totals['failed']++;
                     out('skip  failed  ' . $hash . '  ' . $relative);
-                    $noteOwner();
+                    if (!$saidKey) {
+                        $noteOwner();
+                    }
                     return;
                 }
                 if ($status !== 'queued' && $status !== 'processing' && $status !== 'completed') {
@@ -773,15 +850,22 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                     store_job_description($hash, $description);
                     store_job_tags($hash, $tags);
                 }
-                if ($assign && !$dry) {
-                    $moved = assign_placement($hash, $collection, $key);
-                    if ($moved['replaced']) {
-                        out('place ' . $moved['collection'] . '/' . $moved['logical_key'] . ' now points at this video');
-                    }
-                }
                 $totals[$status === 'queued' ? 'queued_status' : $status]++;
                 out(($dry ? 'would keep' : 'keep') . '  ' . $status . '  ' . $hash . '  ' . $relative);
-                $noteOwner();
+                $saidKey = out_existing_key($dry, $assign, $collection, $key, $hash, $owner, $mayUpdate);
+                if (!$saidKey) {
+                    $noteOwner();
+                }
+                if ($status === 'completed' && $caption !== null && $captionHash !== null && !$mayUpdate) {
+                    $totals['captions_left']++;
+                    $who = ($owner === null || $owner === '') ? 'no owner' : 'owned by ' . $owner;
+                    $storedCaption = job_caption_sha256($existing);
+                    if ($storedCaption !== null && $storedCaption !== $captionHash) {
+                        out('captions left alone  hash differs  ' . $who . '  ' . $relative);
+                    } else {
+                        out('captions left alone  ' . $who . '  ' . $relative);
+                    }
+                }
                 if ($status === 'completed' && $caption !== null && $captionHash !== null && $mayUpdate) {
                     $captionAction = '';
                     try {
@@ -831,10 +915,10 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
             store_job_tags((string) $job['id'], $tags);
         }
         $moved = $queuedJob['placement'];
-        if ($moved !== null && $moved['replaced']) {
-            out('place ' . $moved['collection'] . '/' . $moved['logical_key'] . ' now points at this video');
-        }
         if ((string) $job['status'] === 'queued' && job_collection_may_update($job, $collection)) {
+            if ($moved !== null && $moved['replaced']) {
+                out_key_result($moved, job_owner_collection($job), true);
+            }
             store_caption_context((string) $job['id'], $prompt, $rulesText);
             $queuedNow++;
             $totals['queued']++;
@@ -845,8 +929,23 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         $totals[(string) $job['status'] === 'completed' ? 'completed' : 'queued_status']++;
         out('keep  ' . $job['status'] . '  ' . $job['id'] . '  ' . $relative);
         $keptOwner = job_owner_collection($job);
-        if ($keptOwner !== null && !job_collection_may_update($job, $collection)) {
+        $keptMayUpdate = job_collection_may_update($job, $collection);
+        $saidKey = false;
+        if ($moved !== null) {
+            $saidKey = out_key_result($moved, $keptOwner, $keptMayUpdate);
+        }
+        if (!$saidKey && $keptOwner !== null && !$keptMayUpdate) {
             out('owned by ' . $keptOwner . '  ' . $relative);
+        }
+        if ((string) $job['status'] === 'completed' && $caption !== null && $captionHash !== null && !$keptMayUpdate) {
+            $totals['captions_left']++;
+            $who = ($keptOwner === null || $keptOwner === '') ? 'no owner' : 'owned by ' . $keptOwner;
+            $storedCaption = job_caption_sha256($job);
+            if ($storedCaption !== null && $storedCaption !== $captionHash) {
+                out('captions left alone  hash differs  ' . $who . '  ' . $relative);
+            } else {
+                out('captions left alone  ' . $who . '  ' . $relative);
+            }
         }
     }
     return false;
@@ -906,6 +1005,7 @@ try {
         'skipped' => 0,
         'captions_copied' => 0,
         'captions_same' => 0,
+        'captions_left' => 0,
     ];
     $videoTotal = 0;
     foreach ($catalogs as $catalog) {
@@ -931,6 +1031,7 @@ try {
     out('SHA-256 mismatches: ' . $totals['mismatch']);
     out(($dry ? 'Would copy captions: ' : 'Captions copied: ') . $totals['captions_copied']);
     out('Captions unchanged: ' . $totals['captions_same']);
+    out('Captions left alone: ' . $totals['captions_left']);
     if ($totals['unsafe'] > 0) {
         out('Unsafe paths: ' . $totals['unsafe']);
     }

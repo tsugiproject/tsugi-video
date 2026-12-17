@@ -87,12 +87,15 @@ $openId = $open !== null ? server_log_job_id($open) : null;
 $openJob = $openId !== null ? ($jobs[$openId] ?? null) : null;
 $showCollection = $collection === '';
 ?>
-<p class="muted"><?php if ($collection !== ''): ?>Newest first for <?= e($collection) ?>. Job logs are videos in this collection. The media scan is this collection's process log.<?php elseif (actor_is_super()): ?>Newest first across every collection. Choose a collection to narrow the list. Server logs, such as tusd and the worker cron, stay in this view.<?php else: ?>Newest first for the collections you administer. Choose a collection to narrow the list.<?php endif; ?> Open a log to read it. Download saves that one file.</p>
+<p class="muted"><?php if ($collection !== ''): ?>Newest first for <?= e($collection) ?>. Job logs are videos in this collection. Media scan logs are this collection's process logs, and a few earlier runs stay in the list.<?php elseif (actor_is_super()): ?>Newest first across every collection. Choose a collection to narrow the list. Server logs, such as tusd and the worker cron, stay in this view.<?php else: ?>Newest first for the collections you administer. Choose a collection to narrow the list.<?php endif; ?> Open a log to read it. Download saves that one file.</p>
 <div class="tablist" role="tablist" aria-label="Logs">
     <?php foreach ($filters as $filter => $label): ?>
         <a role="tab" href="<?= e(server_log_href($collection, $filter)) ?>" aria-selected="<?= $filter === $kind ? 'true' : 'false' ?>"><?= e($label) ?> (<?= (int) $counts[$filter] ?>)</a>
     <?php endforeach; ?>
 </div>
+<?php if ($kind === 'processes'): ?>
+    <p class="muted">A media scan log does not appear until that Process run is done.</p>
+<?php endif; ?>
 <?php if ($asked && $open === null): ?>
     <p class="status-failed">That log is not on disk.</p>
 <?php elseif ($open !== null): ?>

@@ -4,6 +4,8 @@ declare(strict_types=1);
 // Logs the app writes beside the worker lock.
 // Job logs are logs/<sha256>.log. Process logs are the other *.log files
 // in that directory: media scans, tusd, and the worker cron.
+// The live scan is inbox-{collection}.log. A previous run is
+// inbox-{collection}~YYYYMMDD-HHMMSS.log. A few of those are kept.
 
 /**
  * @return list<array{group:string,kind:string,name:string,bytes:int,mtime:int}>
@@ -82,7 +84,7 @@ function server_log_name_ok(string $group, string $name): bool
         return preg_match('/^[a-f0-9]{64}\.log$/', $name) === 1;
     }
     if ($group === 'process') {
-        return preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*\.log$/', $name) === 1;
+        return preg_match('/^[A-Za-z0-9][A-Za-z0-9._~-]*\.log$/', $name) === 1;
     }
     return false;
 }
@@ -195,8 +197,8 @@ function server_log_job_id(array $log): ?string
 /**
  * A job log belongs to every collection that places it or holds its file.
  * That is the same rule as the jobs tab. A media scan belongs to the
- * collection named in inbox-{collection}.log. tusd, the worker cron, and a
- * job log with no row are not a collection's.
+ * collection named in inbox-{collection}.log, including a kept earlier run.
+ * tusd, the worker cron, and a job log with no row are not a collection's.
  *
  * @param array{group:string,kind:string,name:string,bytes:int,mtime:int} $log
  * @param array{collections:list<string>}|null $job
@@ -392,10 +394,97 @@ function server_log_kind_label(array $log): string
 
 function server_log_scan_slug(string $name): ?string
 {
-    if (preg_match('/^inbox-(.+)\.log$/', $name, $matches) !== 1) {
+    if (preg_match('/^inbox-([^~]+?)(?:~\d{8}-\d{6}(?:-\d+)?)?\.log$/', $name, $matches) !== 1) {
+        return null;
+    }
+    if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/', $matches[1]) !== 1) {
         return null;
     }
     return $matches[1];
+}
+
+// The clock time baked into a kept scan log, in UTC. The live file has none.
+function server_log_scan_when(string $name): ?string
+{
+    if (preg_match('/^inbox-[^~]+~(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?\.log$/', $name, $matches) !== 1) {
+        return null;
+    }
+    return $matches[1] . '-' . $matches[2] . '-' . $matches[3] . ' ' . $matches[4] . ':' . $matches[5] . ':' . $matches[6] . ' UTC';
+}
+
+// The live inbox-{collection}.log is what Process polls. A file that already
+// has a run in it is renamed aside. Empty files are not kept. $keep is how
+// many earlier runs stay. The live file is not one of them.
+function inbox_scan_keep_previous(string $dir, string $slug, int $keep = 5, ?string $stamp = null): void
+{
+    if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/', $slug) !== 1) {
+        throw new InvalidArgumentException('Invalid collection');
+    }
+    if ($keep < 1) {
+        throw new InvalidArgumentException('Keep at least one earlier scan log');
+    }
+    $stamp ??= gmdate('Ymd-His');
+    if (preg_match('/^\d{8}-\d{6}$/', $stamp) !== 1) {
+        throw new InvalidArgumentException('Invalid scan log time');
+    }
+    $dir = rtrim($dir, '/');
+    if ($dir === '' || !is_dir($dir)) {
+        throw new RuntimeException('Could not keep the previous media scan log');
+    }
+    $live = $dir . '/inbox-' . $slug . '.log';
+    if (!is_link($live) && is_file($live)) {
+        $bytes = filesize($live);
+        if ($bytes === false) {
+            throw new RuntimeException('Could not read the previous media scan log');
+        }
+        if ($bytes > 0) {
+            $archive = $dir . '/inbox-' . $slug . '~' . $stamp . '.log';
+            $extra = 2;
+            while (is_file($archive) || is_link($archive)) {
+                $archive = $dir . '/inbox-' . $slug . '~' . $stamp . '-' . $extra . '.log';
+                $extra++;
+                if ($extra > 50) {
+                    throw new RuntimeException('Could not keep the previous media scan log');
+                }
+            }
+            if (!rename($live, $archive)) {
+                throw new RuntimeException('Could not keep the previous media scan log');
+            }
+        }
+    }
+    inbox_scan_trim_archives($dir, $slug, $keep);
+}
+
+function inbox_scan_trim_archives(string $dir, string $slug, int $keep): void
+{
+    $pattern = '/^inbox-' . preg_quote($slug, '/') . '~\d{8}-\d{6}(?:-\d+)?\.log$/';
+    $found = [];
+    foreach (scandir($dir) ?: [] as $name) {
+        if (preg_match($pattern, $name) !== 1) {
+            continue;
+        }
+        $path = $dir . '/' . $name;
+        if (is_link($path) || !is_file($path)) {
+            continue;
+        }
+        $mtime = filemtime($path);
+        $found[] = ['name' => $name, 'mtime' => $mtime === false ? 0 : $mtime];
+    }
+    usort($found, static function (array $a, array $b): int {
+        if ($a['mtime'] !== $b['mtime']) {
+            return $b['mtime'] <=> $a['mtime'];
+        }
+        return strcmp($b['name'], $a['name']);
+    });
+    foreach (array_slice($found, $keep) as $old) {
+        $path = $dir . '/' . $old['name'];
+        if (is_link($path) || !is_file($path)) {
+            continue;
+        }
+        if (!unlink($path)) {
+            throw new RuntimeException('Could not remove an old media scan log');
+        }
+    }
 }
 
 /**
@@ -409,7 +498,11 @@ function server_log_heading(array $log, ?array $job): string
     }
     if ($log['kind'] === 'scan') {
         $slug = server_log_scan_slug($log['name']);
-        return $slug !== null ? $slug : $log['name'];
+        if ($slug === null) {
+            return $log['name'];
+        }
+        $when = server_log_scan_when($log['name']);
+        return $when === null ? $slug : $slug . ' ' . $when;
     }
     if ($log['kind'] === 'tusd') {
         return 'tusd';

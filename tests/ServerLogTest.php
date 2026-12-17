@@ -160,6 +160,53 @@ class ServerLogTest extends \PHPUnit\Framework\TestCase
         $this->assertTrue(server_log_readable($job, [], null, ''));
     }
 
+    public function testAKeptScanLogStaysWithItsCollection(): void
+    {
+        $kept = $this->entry('process', 'scan', 'inbox-DJ4E-Test~20261217-090612.log');
+        $again = $this->entry('process', 'scan', 'inbox-DJ4E-Test~20261217-090612-2.log');
+
+        $this->assertSame(['DJ4E-Test'], server_log_collections($kept, null));
+        $this->assertSame(['DJ4E-Test'], server_log_collections($again, null));
+        $this->assertSame('DJ4E-Test 2026-12-17 09:06:12 UTC', server_log_heading($kept, null));
+        $this->assertSame('DJ4E-Test 2026-12-17 09:06:12 UTC', server_log_heading($again, null));
+        $this->assertSame('scan', server_log_process_kind($kept['name']));
+        $this->assertTrue(server_log_name_ok('process', $kept['name']));
+    }
+
+    public function testANewScanKeepsThePreviousRunAndOnlyAFewOlderOnes(): void
+    {
+        $slug = 'DJ4E-Test';
+        file_put_contents($this->root . '/inbox-' . $slug . '.log', "current run\n");
+        file_put_contents($this->root . '/inbox-' . $slug . '~20261217-090612.log', "same second\n");
+        file_put_contents($this->root . '/inbox-DJ4E.log', "other collection\n");
+        file_put_contents($this->root . '/inbox-DJ4E~20261217-090000.log', "other history\n");
+        file_put_contents($this->root . '/cron.log', "cron\n");
+        for ($i = 1; $i <= 6; $i++) {
+            $name = sprintf('/inbox-%s~20261216-09060%d.log', $slug, $i);
+            file_put_contents($this->root . $name, "old {$i}\n");
+            touch($this->root . $name, 1_000 + $i);
+        }
+
+        inbox_scan_keep_previous($this->root, $slug, 5, '20261217-090612');
+
+        $this->assertFileDoesNotExist($this->root . '/inbox-' . $slug . '.log');
+        $kept = $this->root . '/inbox-' . $slug . '~20261217-090612-2.log';
+        $this->assertSame("current run\n", file_get_contents($kept));
+        $this->assertSame("same second\n", file_get_contents($this->root . '/inbox-' . $slug . '~20261217-090612.log'));
+        $this->assertFileDoesNotExist($this->root . '/inbox-' . $slug . '~20261216-090601.log');
+        $this->assertFileDoesNotExist($this->root . '/inbox-' . $slug . '~20261216-090602.log');
+        $this->assertFileDoesNotExist($this->root . '/inbox-' . $slug . '~20261216-090603.log');
+        $this->assertFileExists($this->root . '/inbox-' . $slug . '~20261216-090604.log');
+        $this->assertSame("other collection\n", file_get_contents($this->root . '/inbox-DJ4E.log'));
+        $this->assertSame("other history\n", file_get_contents($this->root . '/inbox-DJ4E~20261217-090000.log'));
+        $this->assertSame("cron\n", file_get_contents($this->root . '/cron.log'));
+
+        file_put_contents($this->root . '/inbox-' . $slug . '.log', '');
+        inbox_scan_keep_previous($this->root, $slug, 5, '20261217-090700');
+        $this->assertSame('', file_get_contents($this->root . '/inbox-' . $slug . '.log'));
+        $this->assertFileDoesNotExist($this->root . '/inbox-' . $slug . '~20261217-090700.log');
+    }
+
     public function testAnEmptyDirectoryHasNoLogs(): void
     {
         $this->assertSame([], server_logs_in($this->root));

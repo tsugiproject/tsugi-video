@@ -529,6 +529,7 @@ function inbox_scan_start(string $slug, string $dir): array
     }
     $log = inbox_scan_path($slug, '.log');
     $pidFile = inbox_scan_path($slug, '.pid');
+    inbox_scan_keep_previous(dirname($log), $slug);
     if (file_put_contents($log, '') === false) {
         throw new RuntimeException('Could not start the media.yaml scan');
     }
