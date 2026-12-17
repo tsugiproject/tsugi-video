@@ -46,7 +46,26 @@ function deletePhraseMatches(value){
  return domain!==''&&typed===domain;
 }
 let deleteConfirmFinish=null;
-function confirmVideoDelete(button, consequence){
+async function refreshDeleteStats(button){
+ const id=button.dataset.delete||(typeof window.JOB_ID==='string'?window.JOB_ID:'');
+ if(!/^[a-f0-9]{64}$/.test(id)) return false;
+ try{
+  const r=await fetch(api('/api/jobs/'+id),{cache:'no-store'});
+  if(!r.ok) return false;
+  const job=await r.json();
+  if(!job||typeof job!=='object') return false;
+  button.dataset.views=String(Number(job.views)||0);
+  button.dataset.lastViewed=job.last_viewed_at||'';
+  return true;
+ }catch(e){
+  return false;
+ }
+}
+async function confirmVideoDelete(button, consequence){
+ if(!(await refreshDeleteStats(button))){
+  alert('Could not load the current view count.');
+  return false;
+ }
  if(deleteConfirmFinish){
   const previous=deleteConfirmFinish;
   deleteConfirmFinish=null;

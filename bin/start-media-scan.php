@@ -605,7 +605,7 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                 $totals['unsafe']++;
                 continue;
             }
-            out('miss  ' . $relative);
+            out('missing media file  ' . $relative);
             $totals['missing']++;
             continue;
         }
