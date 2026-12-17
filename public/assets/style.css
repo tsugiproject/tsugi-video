@@ -110,3 +110,12 @@ body.embed-page:not(.embed-standalone) .player-info{display:none}
 html:has(body.embed-page.embed-standalone),body.embed-page.embed-standalone{height:auto;min-height:100vh;background:#10151d}
 body.embed-page.embed-standalone .player-wrap,body.embed-page.embed-standalone .video-stage{height:auto}
 body.embed-page.embed-standalone video{max-height:90vh;height:auto;aspect-ratio:16/9}
+.speed{position:absolute;top:12px;right:12px;z-index:3;font:600 13px/1 system-ui,-apple-system,Segoe UI,sans-serif}
+.speed-toggle{appearance:none;border:0;border-radius:6px;padding:8px 10px;min-width:58px;background:rgba(16,21,29,.88);color:#fff;cursor:pointer}
+.speed-toggle:hover,.speed-toggle:focus-visible{background:#202a36}
+.speed-changed .speed-toggle{background:#f2f4f8;color:#10151d}
+.speed-menu{position:absolute;top:calc(100% + 6px);right:0;display:flex;flex-direction:column;gap:2px;min-width:88px;margin:0;padding:4px;border-radius:8px;background:rgba(16,21,29,.94)}
+.speed-menu[hidden]{display:none}
+.speed-menu button{appearance:none;border:0;border-radius:5px;padding:8px 10px;background:transparent;color:#fff;font:inherit;text-align:right;cursor:pointer}
+.speed-menu button:hover,.speed-menu button:focus-visible{background:rgba(255,255,255,.14)}
+.speed-menu button[aria-selected="true"]{background:#f2f4f8;color:#10151d}

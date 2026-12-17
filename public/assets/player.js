@@ -15,6 +15,10 @@
 
   const v = document.getElementById('video');
   if (!v) return;
+  // Chrome's kebab menu and Safari's controls list playback speed. Firefox's
+  // controls do not, including the context menu on a Media Source video.
+  const firefox = /Firefox\//.test(navigator.userAgent);
+  if (firefox) playbackSpeed(v);
   if (v.dataset.view) {
     let counted = false;
     v.addEventListener('play', () => {
@@ -37,11 +41,129 @@
       if (data.fatal) document.getElementById('play-error').textContent = 'Playback error: ' + data.details;
     });
     // Firefox will not paint a <track> on a Media Source video. Draw the cue instead.
-    if (/Firefox\//.test(navigator.userAgent)) firefoxCaptions(v, hls);
+    if (firefox) firefoxCaptions(v, hls);
     return;
   }
   document.getElementById('play-error').textContent = 'HLS is unsupported in this browser. Install the local hls.js bundle using bin/install-hlsjs.sh.';
 })();
+
+function playbackSpeed(video) {
+  const rates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  const storageKey = 'tsugi-playback-rate';
+  const stage = video.parentElement;
+  if (!stage) return;
+
+  const root = document.createElement('div');
+  root.className = 'speed';
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'speed-toggle';
+  toggle.title = 'Playback speed';
+  toggle.setAttribute('aria-haspopup', 'listbox');
+  toggle.setAttribute('aria-expanded', 'false');
+
+  const menu = document.createElement('div');
+  menu.className = 'speed-menu';
+  menu.id = 'playback-speed';
+  menu.hidden = true;
+  menu.setAttribute('role', 'listbox');
+  menu.setAttribute('aria-label', 'Playback speed');
+  toggle.setAttribute('aria-controls', menu.id);
+
+  const options = rates.map((rate) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute('role', 'option');
+    button.dataset.rate = String(rate);
+    button.textContent = speedLabel(rate);
+    menu.append(button);
+    return button;
+  });
+
+  root.append(toggle, menu);
+  stage.append(root);
+
+  let chosen = readSpeed(storageKey);
+
+  function paint() {
+    const rate = Number.isFinite(video.playbackRate) ? video.playbackRate : 1;
+    toggle.textContent = Math.abs(rate - 1) < 0.01 ? 'Speed' : speedLabel(rate);
+    toggle.setAttribute('aria-label', 'Playback speed ' + speedLabel(rate));
+    root.classList.toggle('speed-changed', Math.abs(rate - 1) > 0.01);
+    for (const button of options) {
+      const on = Math.abs(Number(button.dataset.rate) - rate) < 0.01;
+      button.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+  }
+
+  function apply(rate) {
+    chosen = rate;
+    video.defaultPlaybackRate = rate;
+    if (video.playbackRate !== rate) video.playbackRate = rate;
+    paint();
+  }
+
+  function open(show) {
+    menu.hidden = !show;
+    toggle.setAttribute('aria-expanded', show ? 'true' : 'false');
+    if (!show) return;
+    const selected = options.find((button) => button.getAttribute('aria-selected') === 'true');
+    (selected || options[0]).focus();
+  }
+
+  toggle.addEventListener('click', () => open(menu.hidden));
+  menu.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : event.target.parentElement;
+    const button = target && target.closest('button');
+    if (!button || !menu.contains(button)) return;
+    const rate = Number(button.dataset.rate);
+    apply(rate);
+    writeSpeed(storageKey, rate);
+    open(false);
+    toggle.focus();
+  });
+  video.addEventListener('ratechange', (event) => {
+    paint();
+    if (!event.isTrusted) return;
+    chosen = video.playbackRate;
+    writeSpeed(storageKey, chosen);
+  });
+  video.addEventListener('loadedmetadata', () => apply(chosen));
+  apply(chosen);
+
+  document.addEventListener('pointerdown', (event) => {
+    if (menu.hidden || root.contains(event.target)) return;
+    open(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || menu.hidden) return;
+    open(false);
+    toggle.focus();
+  });
+  root.addEventListener('focusout', () => {
+    setTimeout(() => {
+      if (!root.contains(document.activeElement)) open(false);
+    }, 0);
+  });
+}
+
+function speedLabel(rate) {
+  return String(Number(rate.toFixed(2))) + '\u00d7';
+}
+
+function readSpeed(key) {
+  try {
+    const value = Number(localStorage.getItem(key));
+    if (Number.isFinite(value) && value >= 0.25 && value <= 4) return value;
+  } catch (e) {}
+  return 1;
+}
+
+function writeSpeed(key, rate) {
+  try {
+    localStorage.setItem(key, String(rate));
+  } catch (e) {}
+}
 
 function firefoxCaptions(video, hls) {
   const trackEls = [...video.querySelectorAll('track')];
