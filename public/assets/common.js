@@ -8,6 +8,89 @@ function when(value){
  const p=n=>String(n).padStart(2,'0');
  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
 }
+function ago(value){
+ if(!value) return '';
+ const then=new Date(String(value).replace(' ','T')+'Z').getTime();
+ if(Number.isNaN(then)) return '';
+ const seconds=Math.round((Date.now()-then)/1000);
+ if(seconds<45) return 'just now';
+ const minutes=Math.round(seconds/60);
+ if(minutes<60) return minutes===1?'1 minute ago':minutes+' minutes ago';
+ const hours=Math.round(minutes/60);
+ if(hours<24) return hours===1?'1 hour ago':hours+' hours ago';
+ const days=Math.round(hours/24);
+ if(days<30) return days===1?'1 day ago':days+' days ago';
+ const months=Math.round(days/30);
+ if(months<12) return months===1?'1 month ago':months+' months ago';
+ const years=Math.round(months/12);
+ return years<=1?'1 year ago':years+' years ago';
+}
+function viewStatsText(views, lastViewed){
+ const n=Number(views)||0;
+ const count=n.toLocaleString()+(n===1?' view':' views');
+ if(!n) return 'This video has no views.';
+ if(!lastViewed) return 'This video has '+count+'. The time of the most recent view was not recorded.';
+ const relative=ago(lastViewed);
+ const clock=when(lastViewed);
+ return 'This video has '+count+'. The most recent view was '+relative+(clock&&clock!=='—'?' ('+clock+').':'.');
+}
+function serverOrigin(){
+ return window.location.origin&&window.location.origin!=='null'?window.location.origin:(window.location.host||'');
+}
+function serverDomain(){
+ return String(window.location.hostname||'').replace(/\.$/,'').toLowerCase();
+}
+function deletePhraseMatches(value){
+ const domain=serverDomain();
+ const typed=String(value||'').trim().replace(/\.$/,'').toLowerCase();
+ return domain!==''&&typed===domain;
+}
+let deleteConfirmFinish=null;
+function confirmVideoDelete(button, consequence){
+ if(deleteConfirmFinish){
+  const previous=deleteConfirmFinish;
+  deleteConfirmFinish=null;
+  previous(false);
+ }
+ return new Promise((resolve)=>{
+  let dialog=document.getElementById('delete-dialog');
+  if(!dialog){
+   dialog=document.createElement('dialog');
+   dialog.id='delete-dialog';
+   dialog.innerHTML='<h3></h3><p class="delete-stats"></p><p class="muted delete-consequence"></p><p class="delete-type">This cannot be undone. This server is <code class="delete-server"></code>. Type its domain name to delete.</p><label>Domain name<input type="text" autocomplete="off" spellcheck="false" autocapitalize="off"></label><div class="form-row"><button type="button" class="texty" data-cancel>Cancel</button><button type="button" data-confirm disabled>Delete</button></div>';
+   document.body.append(dialog);
+  }
+  const input=dialog.querySelector('input');
+  const confirm=dialog.querySelector('[data-confirm]');
+  let settled=false;
+  const finish=(ok)=>{
+   if(settled) return;
+   settled=true;
+   if(deleteConfirmFinish===finish) deleteConfirmFinish=null;
+   if(dialog.open) dialog.close();
+   resolve(ok);
+  };
+  deleteConfirmFinish=finish;
+  dialog.querySelector('h3').textContent='Are you sure you want to delete "'+(button.dataset.title||'this video')+'"?';
+  dialog.querySelector('.delete-stats').textContent=viewStatsText(button.dataset.views, button.dataset.lastViewed||'');
+  dialog.querySelector('.delete-consequence').textContent=consequence;
+  dialog.querySelector('.delete-server').textContent=serverOrigin();
+  input.value='';
+  confirm.disabled=true;
+  input.oninput=()=>{confirm.disabled=!deletePhraseMatches(input.value);};
+  input.onkeydown=(event)=>{
+   if(event.key!=='Enter') return;
+   event.preventDefault();
+   if(deletePhraseMatches(input.value)) finish(true);
+  };
+  dialog.querySelector('[data-cancel]').onclick=()=>finish(false);
+  confirm.onclick=()=>{if(deletePhraseMatches(input.value)) finish(true);};
+  dialog.oncancel=(event)=>{event.preventDefault();finish(false);};
+  if(dialog.open) dialog.close();
+  dialog.showModal();
+  input.focus();
+ });
+}
 // An empty string means the clock never started. Callers that always show a cell use an em dash.
 function elapsed(start,end){
  if(!start) return '';

@@ -28,8 +28,7 @@ document.querySelector('main').addEventListener('click', async (event) => {
     return;
   }
   if (event.target.id !== 'delete') return;
-  const title = event.target.dataset.title || 'this video';
-  if (!confirm('Delete "' + title + '"? This removes the original, the published files, the job, and any collection key that points at it.')) return;
+  if (!(await confirmVideoDelete(event.target, 'This removes the original, the published files, the job, and any collection key that points at it.'))) return;
   event.target.disabled = true;
   const response = await fetch(api('/api/jobs/' + window.JOB_ID), {
     method: 'DELETE',

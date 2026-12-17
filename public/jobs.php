@@ -54,7 +54,7 @@ $counts = $collection === ''
                     <a href="<?= e(url_path('/api/jobs/' . $job['id'] . '/log')) ?>" target="_blank" rel="noopener">Log</a>
                     <?php if ($job['status'] !== 'processing'): ?>
                         ·
-                        <button type="button" data-delete="<?= e($job['id']) ?>" data-title="<?= e(display_title($job)) ?>">Delete</button>
+                        <button type="button" data-delete="<?= e($job['id']) ?>" data-title="<?= e(display_title($job)) ?>" data-views="<?= (int) ($job['views'] ?? 0) ?>" data-last-viewed="<?= e((string) ($job['last_viewed_at'] ?? '')) ?>">Delete</button>
                     <?php endif; ?>
                 </td>
             </tr>

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   finished_at DATETIME NULL,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   views INT NOT NULL DEFAULT 0,
+  last_viewed_at DATETIME NULL,
   CONSTRAINT jobs_status CHECK (status IN ('queued','processing','completed','failed')),
   KEY jobs_status_created (status, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
