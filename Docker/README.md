@@ -54,7 +54,7 @@ The process in the container is `www-data`, uid 33. A host directory mounted her
 
 ## What is running
 
-`serve` is the public player on port 8080. It mounts the published disk and the lock volume, and it does not have FFmpeg, Whisper, or tusd. `manage` is the dashboard and API on port 8081. It mounts the upload disk as well. `worker` is the same manage image. It encodes one job at a time, starts the next job when one finishes, and checks the queue every 60 seconds if nothing else woke it. One worker container is the encoder. Do not scale it.
+`serve` is the public player on port 8080. It mounts the published disk and the lock volume, and it does not have FFmpeg, Whisper, or tusd. `manage` is the dashboard and API on port 8081. It mounts the upload disk as well. `worker` is the same manage image. It encodes one job at a time, starts the next job when one finishes, and checks the queue every 60 seconds if nothing else woke it. When more than one collection has queued work, those collections take turns. One worker container is the encoder. Do not scale it.
 
 To encode without waiting for that check:
 

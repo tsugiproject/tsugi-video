@@ -157,7 +157,7 @@ try {
                 $restarted[] = (string) $row['id'];
             }
         }
-        $job = $db->query("SELECT * FROM jobs WHERE status='queued' ORDER BY created_at, id LIMIT 1 FOR UPDATE")->fetch();
+        $job = next_queued_job();
         if (!$job) {
             $db->commit();
             exit(0);

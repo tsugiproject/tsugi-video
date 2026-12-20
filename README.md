@@ -6,7 +6,7 @@ Standalone PHP + MySQL video processing, captioning, HLS publishing and iframe p
 
 - Google sign-in, collection applications, and a dashboard scoped to the selected collection. An empty `google_client_id` uses a dev login instead
 - Session API for that dashboard, plus one operator Bearer token or Basic password for curl
-- MySQL queue; PHP CLI worker claims one job at a time using a portable `flock()` lock
+- MySQL queue; PHP CLI worker claims one job at a time using a portable `flock()` lock. Collections take turns, and the oldest queued job in the chosen collection is next
 - FFmpeg HLS ladder at the configured heights that fit the source. A single compatible H.264/AAC rung can be stream-copied
 - FFmpeg progress reporting, `ffprobe` metadata, Whisper WebVTT captions
 - Atomic publication of complete HLS files (working directory renamed within configured storage root)
