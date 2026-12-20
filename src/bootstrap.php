@@ -1701,6 +1701,48 @@ function job_write_unlock(): void
     $statement->execute(['video-job-write']);
 }
 
+// Next queued job. Collections take turns: the collection whose last start is
+// oldest goes next, and a collection that has never started a job goes first.
+// Inside that collection the oldest queued job is chosen. The caller holds the
+// job-write lock and a transaction, then marks the row processing.
+// Retry, crash recovery, and delete can clear a collection's last started_at.
+// That collection may then look never-started and take the next turn.
+/**
+ * @return array<string, mixed>|null
+ */
+function next_queued_job(): ?array
+{
+    $pick = db()->query(
+        "SELECT queued.owner_collection
+         FROM (
+            SELECT owner_collection, MIN(created_at) AS oldest_queued
+            FROM jobs
+            WHERE status = 'queued'
+            GROUP BY owner_collection
+         ) queued
+         LEFT JOIN (
+            SELECT owner_collection, MAX(started_at) AS last_started
+            FROM jobs
+            GROUP BY owner_collection
+         ) started ON started.owner_collection <=> queued.owner_collection
+         ORDER BY
+            started.last_started ASC,
+            queued.oldest_queued ASC,
+            queued.owner_collection ASC
+         LIMIT 1"
+    )->fetch();
+    if (!is_array($pick)) {
+        return null;
+    }
+    $owner = $pick['owner_collection'] ?? null;
+    $statement = db()->prepare(
+        "SELECT * FROM jobs WHERE status = 'queued' AND owner_collection <=> ? ORDER BY created_at, id LIMIT 1 FOR UPDATE"
+    );
+    $statement->execute([is_string($owner) ? $owner : null]);
+    $job = $statement->fetch();
+    return is_array($job) ? $job : null;
+}
+
 /**
  * @template T
  * @param callable(): T $work
