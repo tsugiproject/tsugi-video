@@ -1705,6 +1705,8 @@ function job_write_unlock(): void
 // oldest goes next, and a collection that has never started a job goes first.
 // Inside that collection the oldest queued job is chosen. The caller holds the
 // job-write lock and a transaction, then marks the row processing.
+// Retry, crash recovery, and delete can clear a collection's last started_at.
+// That collection may then look never-started and take the next turn.
 /**
  * @return array<string, mixed>|null
  */
@@ -1718,8 +1720,13 @@ function next_queued_job(): ?array
             WHERE status = 'queued'
             GROUP BY owner_collection
          ) queued
+         LEFT JOIN (
+            SELECT owner_collection, MAX(started_at) AS last_started
+            FROM jobs
+            GROUP BY owner_collection
+         ) started ON started.owner_collection <=> queued.owner_collection
          ORDER BY
-            (SELECT MAX(started.started_at) FROM jobs started WHERE started.owner_collection <=> queued.owner_collection) ASC,
+            started.last_started ASC,
             queued.oldest_queued ASC,
             queued.owner_collection ASC
          LIMIT 1"
