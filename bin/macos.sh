@@ -2,8 +2,8 @@
 # Idempotent macOS setup. Each line is "<name> - check" when that piece is
 # already usable, or "<name> - installed" (or built, linked, started) when
 # this run had to fix it. MAMP stays the web server. The run finishes with
-# php bin/doctor.php, and a warning there fails the run before tusd starts.
-# When the checks pass, one tusd listens on the address in config.php.
+# php bin/doctor.php. When the earlier checks pass, one tusd listens on the
+# address in config.php, and doctor then confirms that it is accepting connections.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -307,8 +307,12 @@ else
     if "$php_bin" "$repo/bin/install.php" >/dev/null; then
         check "database and storage"
     else
-        problem "database" "MySQL is not accepting the config.php connection"
+        problem "database" "install.php failed"
     fi
+fi
+
+if [[ "$problems" -eq 0 ]]; then
+    start_tusd
 fi
 
 doctor_status=0
@@ -317,10 +321,6 @@ if [[ -n "$php_bin" && -f "$repo/config.php" ]]; then
 fi
 if [[ "$doctor_status" -ne 0 ]]; then
     problems=$((problems + 1))
-fi
-
-if [[ "$problems" -eq 0 ]]; then
-    start_tusd
 fi
 
 if [[ "$problems" -eq 0 ]]; then

@@ -11,9 +11,12 @@ foreach (['storage', 'lock_file'] as $key) {
 }
 mysql_config();
 
-require_media_mount();
+// The mount has to be real before mkdir, or a missing USB disk becomes a
+// folder on the boot disk. The storage tree itself may still be missing.
+require_required_mount();
 
 $paths = [
+    pathof('storage'),
     collections_root(),
     rtrim(pathof('storage'), '/') . '/work',
     rtrim(pathof('storage'), '/') . '/media',
@@ -33,6 +36,8 @@ $dir = dirname(pathof('lock_file'));
 if (!is_dir($dir) && !mkdir($dir, 0770, true)) {
     throw new RuntimeException('Cannot create ' . $dir);
 }
+
+require_media_mount();
 
 init_db();
 echo "Database and directories initialized.\n";

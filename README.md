@@ -53,7 +53,7 @@ media delivery, and diagnostic and error logging unchanged.
 
 ### macOS
 
-`bash bin/macos.sh` checks Homebrew, PHP, FFmpeg, tusd, Uppy, hls.js, and whisper.cpp, installs what is missing, and finishes with `php bin/doctor.php`. A warning from doctor fails the run before tusd starts. When those checks pass and `tus.enabled` is on, tusd listens on the address in `config.php` (`127.0.0.1:1080` unless that is changed). If `tus.enabled` is off, the run stops with `tusd - set tus.enabled in config.php` and does not launch it. A second run prints `tusd - check` and leaves the one that is listening alone. MAMP stays the web server. The lines match the Ubuntu installer: `name - check` when it is already there, and `installed`, `built`, `linked`, or `started` when this run had to add it. MySQL and the worker lock stay on the internal disk. `deploy/mac-launchd.plist.example` is an optional launchd schedule.
+`bash bin/macos.sh` checks Homebrew, PHP, FFmpeg, tusd, Uppy, hls.js, and whisper.cpp, installs what is missing, and finishes with `php bin/doctor.php`. When those checks pass and `tus.enabled` is on, tusd listens on the address in `config.php` (`127.0.0.1:1080` unless that is changed), and doctor then confirms that it is accepting connections. If `tus.enabled` is off, the run stops with `tusd - set tus.enabled in config.php` and does not launch it. A second run prints `tusd - check` and leaves the one that is listening alone. MAMP stays the web server. The lines match the Ubuntu installer: `name - check` when it is already there, and `installed`, `built`, `linked`, or `started` when this run had to add it. MySQL and the worker lock stay on the internal disk. `deploy/mac-launchd.plist.example` is an optional launchd schedule.
 
 ### PHP upload limits
 

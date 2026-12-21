@@ -214,7 +214,7 @@ function request_path(): string
 
 // Refuse to read or publish media unless storage is on a real mounted volume.
 // macOS recreates a missing USB mountpoint as a normal directory on the boot disk.
-function require_media_mount(): void
+function require_required_mount(): void
 {
     $required = cfg()['paths']['required_mount'] ?? null;
     if ($required === null || $required === '') {
@@ -232,10 +232,29 @@ function require_media_mount(): void
     if (!$mountStat || !$parentStat || $mountStat['dev'] === $parentStat['dev']) {
         throw new RuntimeException('Media mount is not mounted: ' . $required);
     }
+}
 
-    $storage = realpath(pathof('storage'));
+function require_media_mount(): void
+{
+    require_required_mount();
+
+    $required = cfg()['paths']['required_mount'] ?? null;
+    if ($required === null || $required === '') {
+        return;
+    }
+
+    $mount = realpath((string) $required);
+    if ($mount === false) {
+        throw new RuntimeException('Required media mount is missing: ' . $required);
+    }
+
+    $storagePath = pathof('storage');
+    $storage = $storagePath === '' ? false : realpath($storagePath);
+    if ($storage === false) {
+        throw new RuntimeException('Storage directory is missing: ' . $storagePath);
+    }
     $insideMount = $storage === $mount || str_starts_with($storage, rtrim($mount, '/') . '/');
-    if ($storage === false || !$insideMount) {
+    if (!$insideMount) {
         throw new RuntimeException('Storage directory must be inside required mount: ' . $required);
     }
 
