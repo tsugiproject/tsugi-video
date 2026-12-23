@@ -1894,7 +1894,7 @@ function assign_placement(string $jobId, string $collection, string $key): array
         $currentId = (string) $row['job_id'];
         $nextId = is_string($row['next_job_id'] ?? null) ? $row['next_job_id'] : '';
         if ($currentId === $jobId) {
-            if ($nextId === $jobId) {
+            if ($nextId !== '') {
                 $clear = db()->prepare('UPDATE placements SET next_job_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE collection = ? AND logical_key = ?');
                 $clear->execute([$collection, $key]);
             }
@@ -1936,10 +1936,12 @@ function assign_placement(string $jobId, string $collection, string $key): array
 // Copy next_job_id onto job_id only when this finished job is still the waiter.
 function promote_finished_job(string $jobId): void
 {
-    if (!job_is_completed(job_by_id($jobId))) {
-        return;
-    }
-    $statement = db()->prepare('UPDATE placements SET job_id = next_job_id, next_job_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE next_job_id = ?');
+    $statement = db()->prepare(
+        "UPDATE placements p
+         JOIN jobs j ON j.id = p.next_job_id
+         SET p.job_id = j.id, p.next_job_id = NULL, p.updated_at = CURRENT_TIMESTAMP
+         WHERE p.next_job_id = ? AND j.status = 'completed'"
+    );
     $statement->execute([$jobId]);
 }
 

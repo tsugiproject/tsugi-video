@@ -417,7 +417,6 @@ try {
     $wroteCaptions = is_file($final . '/captions.vtt') ? 1 : 0;
     $statement = db()->prepare("UPDATE jobs SET status='completed', stage='completed', progress=100, caption_sha256=?, captions_update_at=CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END, finished_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?");
     $statement->execute([$preparedHash, $wroteCaptions, $id]);
-    promote_finished_job($id);
     logmsg('Completed in ' . format_elapsed(time() - $runStarted));
     echo "Completed $id\n";
 } catch (Throwable $error) {
@@ -425,6 +424,12 @@ try {
     update_job($id, 'failed', 'failed', (float) (job_by_id($id)['progress'] ?? 0), $error->getMessage());
     db()->prepare('UPDATE jobs SET finished_at=CURRENT_TIMESTAMP WHERE id=?')->execute([$id]);
     exit(1);
+}
+
+try {
+    promote_finished_job($id);
+} catch (Throwable $error) {
+    logmsg('ERROR: logical key promotion failed: ' . $error->getMessage());
 }
 
 // Drop the lock before the next process starts. If this process still held it,

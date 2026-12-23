@@ -10,4 +10,20 @@ if (!is_file($autoload)) {
     exit(1);
 }
 require_once $autoload;
+
+// CI has no config.php. Playlist helpers read base_url from it, so the suite
+// installs a disposable file and removes it when the process ends.
+$config = dirname(__DIR__) . '/config.php';
+if (!is_file($config)) {
+    if (!copy(__DIR__ . '/config.php', $config)) {
+        fwrite(STDERR, "Could not write a disposable config.php for tests.\n");
+        exit(1);
+    }
+    register_shutdown_function(static function () use ($config): void {
+        if (is_file($config)) {
+            unlink($config);
+        }
+    });
+}
+
 require_once dirname(__DIR__) . '/src/bootstrap.php';

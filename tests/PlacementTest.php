@@ -31,6 +31,21 @@ class PlacementTest extends SchemaCase
         $this->assertSame($old, $playlist['videos'][0]['id'] ?? null);
     }
 
+    public function testReassigningTheCurrentVideoClearsAWaitingReplacement(): void
+    {
+        $old = $this->finishedJob('old-lecture');
+        $new = $this->queuedJob('new-lecture');
+        assign_placement($old, 'PY4E', 'intro');
+        assign_placement($new, 'PY4E', 'intro');
+
+        assign_placement($old, 'PY4E', 'intro');
+
+        $slot = placement_slot('PY4E', 'intro');
+        $this->assertIsArray($slot);
+        $this->assertSame($old, $slot['job_id']);
+        $this->assertNull($slot['next_job_id']);
+    }
+
     public function testTheKeyMovesOnlyWhenTheWaitingJobFinishes(): void
     {
         $old = $this->finishedJob('old-lecture');
