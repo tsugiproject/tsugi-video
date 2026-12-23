@@ -181,6 +181,18 @@ function leftHere(count) {
   return 'Left ' + count + ' files that are already here.';
 }
 
+function uploadButton() {
+  return target ? target.querySelector('.uppy-StatusBar-actionBtn--upload') : null;
+}
+
+function markUploadPreparing(busy) {
+  const button = uploadButton();
+  if (!button) return;
+  button.classList.toggle('busy', busy);
+  if (busy) button.setAttribute('aria-busy', 'true');
+  else button.removeAttribute('aria-busy');
+}
+
 function refreshClear() {
   const row = document.getElementById('bulk-clear');
   const done = document.getElementById('clear-completed');
@@ -266,6 +278,7 @@ async function mount(slug) {
   uppy.on('restored', () => forgetBrokenFileUrls(uppy));
   uppy.on('upload', () => {
     forgetBrokenFileUrls(uppy);
+    markUploadPreparing(false);
     const output = document.getElementById('upload-status');
     if (output && output.textContent === 'Collection does not match') output.textContent = '';
   });
@@ -295,43 +308,47 @@ async function mount(slug) {
   const start = uppy.upload.bind(uppy);
   uppy.upload = async () => {
     leftBehind = 0;
-    if (!uploadWithoutChecking()) {
-      let sizes;
-      try {
-        sizes = await storedSizes(slug);
-      } catch (error) {
-        say(error.message);
-        return;
-      }
-      const matched = uppy.getFiles().filter((file) => !storedUpload(file) && sameLength(file, sizes));
-      const small = matched.filter((file) => file.size <= HASH_LIMIT);
-      let hashes = new Map();
-      if (small.length) {
-        hashes = await storedHashes(slug, small.map((file) => relativePath(file)));
-      }
-      const present = [];
-      for (const file of matched) {
-        if (file.size > HASH_LIMIT) {
-          present.push(file);
-          continue;
+    markUploadPreparing(true);
+    try {
+      if (!uploadWithoutChecking()) {
+        say('Checking which files are already here…');
+        const sizes = await storedSizes(slug);
+        const matched = uppy.getFiles().filter((file) => !storedUpload(file) && sameLength(file, sizes));
+        const small = matched.filter((file) => file.size <= HASH_LIMIT);
+        let hashes = new Map();
+        if (small.length) {
+          hashes = await storedHashes(slug, small.map((file) => relativePath(file)));
         }
-        const remote = hashes.get(relativePath(file));
-        if (remote && remote === await fileHash(file)) present.push(file);
+        const present = [];
+        for (const file of matched) {
+          if (file.size > HASH_LIMIT) {
+            present.push(file);
+            continue;
+          }
+          const remote = hashes.get(relativePath(file));
+          if (remote && remote === await fileHash(file)) present.push(file);
+        }
+        leftBehind = present.length;
+        if (leftBehind) {
+          uppy.removeFiles(present.map((file) => file.id));
+          say(leftHere(leftBehind));
+        }
+        const waiting = uppy.getFiles().filter((file) => !storedUpload(file));
+        if (waiting.length === 0) {
+          refreshClear();
+          if (leftBehind === 0) return await start();
+          say(leftBehind === 1 ? 'That file is already here.' : 'All ' + leftBehind + ' files are already here.');
+          return;
+        }
+      } else {
+        say('Starting upload…');
       }
-      leftBehind = present.length;
-      if (leftBehind) {
-        uppy.removeFiles(present.map((file) => file.id));
-        say(leftHere(leftBehind));
-      }
-      const waiting = uppy.getFiles().filter((file) => !storedUpload(file));
-      if (waiting.length === 0) {
-        refreshClear();
-        if (leftBehind === 0) return start();
-        say(leftBehind === 1 ? 'That file is already here.' : 'All ' + leftBehind + ' files are already here.');
-        return;
-      }
+      return await start();
+    } catch (error) {
+      say(error instanceof Error ? error.message : 'Could not start the upload');
+    } finally {
+      markUploadPreparing(false);
     }
-    return start();
   };
   uppy.on('complete', (result) => {
     const stored = (result.successful || []).length;

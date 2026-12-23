@@ -76,6 +76,7 @@ td.job-failed{color:#b42318}
 button.busy{display:inline-flex;align-items:center;gap:.45em}
 button.busy::before{content:"";width:.85em;height:.85em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
 button.texty.busy:disabled{opacity:.85;cursor:wait}
+.uppy-StatusBar-actionBtn--upload.busy{cursor:wait}
 #enqueue-dialog button:disabled{opacity:.7;cursor:not-allowed}
 #delete-dialog{border:1px solid #e0e6ed;border-radius:12px;padding:20px;max-width:34rem;width:calc(100% - 32px)}
 #delete-dialog::backdrop{background:rgba(16,24,40,.45)}
