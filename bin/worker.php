@@ -136,6 +136,7 @@ if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
 
 init_db();
 require_media_mount();
+promote_ready_placements();
 
 // Claim one queued job. The named lock is the same one a delete or enqueue holds,
 // so the file cannot disappear between the busy check and this claim. The row
@@ -423,6 +424,12 @@ try {
     update_job($id, 'failed', 'failed', (float) (job_by_id($id)['progress'] ?? 0), $error->getMessage());
     db()->prepare('UPDATE jobs SET finished_at=CURRENT_TIMESTAMP WHERE id=?')->execute([$id]);
     exit(1);
+}
+
+try {
+    promote_finished_job($id);
+} catch (Throwable $error) {
+    logmsg('ERROR: logical key promotion failed: ' . $error->getMessage());
 }
 
 // Drop the lock before the next process starts. If this process still held it,

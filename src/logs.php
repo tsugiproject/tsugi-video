@@ -340,13 +340,17 @@ function server_log_jobs(array $logs): array
             ];
             $sources[$row['id']] = is_string($row['source_path'] ?? null) ? $row['source_path'] : '';
         }
-        $places = db()->prepare('SELECT job_id, collection FROM placements WHERE job_id IN (' . $marks . ')');
-        $places->execute($chunk);
+        $places = db()->prepare('SELECT job_id, next_job_id, collection FROM placements WHERE job_id IN (' . $marks . ') OR next_job_id IN (' . $marks . ')');
+        $places->execute(array_merge($chunk, $chunk));
         foreach ($places as $row) {
-            if (!is_array($row) || !is_string($row['job_id'] ?? null) || !is_string($row['collection'] ?? null)) {
+            if (!is_array($row) || !is_string($row['collection'] ?? null)) {
                 continue;
             }
-            $placed[$row['job_id']][] = $row['collection'];
+            foreach (['job_id', 'next_job_id'] as $field) {
+                if (is_string($row[$field] ?? null) && $row[$field] !== '') {
+                    $placed[$row[$field]][] = $row['collection'];
+                }
+            }
         }
     }
     foreach ($jobs as $id => $job) {

@@ -67,12 +67,6 @@ parameters:
 			path: ../public/login.php
 
 		-
-			message: '#^Function assign_placement\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: ../src/bootstrap.php
-
-		-
 			message: '#^Function basic_credentials\(\) return type has no value type specified in iterable type array\.$#'
 			identifier: missingType.iterableValue
 			count: 1

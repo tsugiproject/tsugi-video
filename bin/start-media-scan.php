@@ -32,7 +32,7 @@ function key_owner_suffix(?string $owner, bool $mayUpdate): string
 }
 
 /**
- * @param array{collection:string,logical_key:string,created?:bool,replaced:bool} $moved
+ * @param array{collection:string,logical_key:string,created?:bool,replaced:bool,pending?:bool} $moved
  */
 function out_key_result(array $moved, ?string $owner, bool $mayUpdate): bool
 {
@@ -40,6 +40,10 @@ function out_key_result(array $moved, ?string $owner, bool $mayUpdate): bool
     $suffix = key_owner_suffix($owner, $mayUpdate);
     if (!empty($moved['created'])) {
         out('key  added ' . $label . '  points at this video' . $suffix);
+        return true;
+    }
+    if (!empty($moved['pending'])) {
+        out('key  ' . $label . '  stays on the current video until this one finishes' . $suffix);
         return true;
     }
     if ($moved['replaced']) {
@@ -61,15 +65,26 @@ function out_existing_key(bool $dry, bool $assign, string $collection, string $k
     if (!$dry) {
         return out_key_result(assign_placement($hash, $collection, $key), $owner, $mayUpdate);
     }
-    $placed = placement_job($collection, $key);
-    $placedId = is_array($placed) ? (string) ($placed['id'] ?? '') : '';
+    $slot = placement_slot($collection, $key);
+    $placedId = is_array($slot) ? $slot['job_id'] : '';
+    $nextId = is_array($slot) ? (string) ($slot['next_job_id'] ?? '') : '';
     $label = $collection . '/' . $key;
     $suffix = key_owner_suffix($owner, $mayUpdate);
     if ($placedId === '') {
         out('key  would add ' . $label . '  points at this video' . $suffix);
         return true;
     }
+    if ($nextId === $hash) {
+        out('key  ' . $label . '  stays on the current video until this one finishes' . $suffix);
+        return true;
+    }
     if ($placedId !== $hash) {
+        $current = job_by_id($placedId);
+        $incoming = job_by_id($hash);
+        if (job_is_completed($current) && !job_is_completed($incoming)) {
+            out('key  would keep ' . $label . '  on the current video until this one finishes' . $suffix);
+            return true;
+        }
         out('key  would move ' . $label . '  to this video' . $suffix);
         return true;
     }
