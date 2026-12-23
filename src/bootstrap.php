@@ -400,6 +400,7 @@ function ensure_job_columns(PDO $pdo): void
 }
 
 // A path used as a logical key is longer than the old short codes.
+// next_job_id is empty on a database that predates waiting replacements.
 function ensure_placement_columns(PDO $pdo): void
 {
     $row = $pdo->query("SHOW COLUMNS FROM placements LIKE 'logical_key'")->fetch();
@@ -409,6 +410,30 @@ function ensure_placement_columns(PDO $pdo): void
     $type = strtolower((string) ($row['Type'] ?? ''));
     if ($type !== 'varchar(255)') {
         $pdo->exec('ALTER TABLE placements MODIFY logical_key VARCHAR(255) NOT NULL');
+    }
+    $next = $pdo->query("SHOW COLUMNS FROM placements LIKE 'next_job_id'")->fetch();
+    if (!is_array($next)) {
+        $pdo->exec('ALTER TABLE placements ADD COLUMN next_job_id CHAR(64) NULL AFTER job_id');
+    }
+    $index = $pdo->query("SHOW INDEX FROM placements WHERE Key_name = 'placements_next_job'")->fetch();
+    if (!is_array($index)) {
+        $pdo->exec('ALTER TABLE placements ADD KEY placements_next_job (next_job_id)');
+    }
+    $foreign = $pdo->prepare(
+        "SELECT CONSTRAINT_NAME
+         FROM information_schema.TABLE_CONSTRAINTS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'placements'
+           AND CONSTRAINT_NAME = 'placements_next_job'
+           AND CONSTRAINT_TYPE = 'FOREIGN KEY'"
+    );
+    $foreign->execute();
+    if (!$foreign->fetch()) {
+        $pdo->exec(
+            'ALTER TABLE placements
+             ADD CONSTRAINT placements_next_job
+             FOREIGN KEY (next_job_id) REFERENCES jobs (id) ON DELETE SET NULL'
+        );
     }
 }
 
@@ -1805,31 +1830,152 @@ function db_atomic(callable $work): mixed
     }
 }
 
-// Point collection/key at this job. An existing key moves to the new video.
+/**
+ * @return array{collection:string,logical_key:string,job_id:string,next_job_id:?string}|null
+ */
+function placement_slot(string $collection, string $key): ?array
+{
+    try {
+        $collection = canonical_collection($collection);
+        $key = canonical_key($collection, $key);
+    } catch (InvalidArgumentException) {
+        return null;
+    }
+    $statement = db()->prepare('SELECT collection, logical_key, job_id, next_job_id FROM placements WHERE collection = ? AND logical_key = ?');
+    $statement->execute([$collection, $key]);
+    $row = $statement->fetch();
+    if (!is_array($row) || !is_string($row['job_id'] ?? null)) {
+        return null;
+    }
+    $next = $row['next_job_id'] ?? null;
+    return [
+        'collection' => (string) $row['collection'],
+        'logical_key' => (string) $row['logical_key'],
+        'job_id' => $row['job_id'],
+        'next_job_id' => is_string($next) && $next !== '' ? $next : null,
+    ];
+}
+
+/** @param array<string, mixed>|null $job */
+function job_is_completed(?array $job): bool
+{
+    return is_array($job) && ($job['status'] ?? '') === 'completed';
+}
+
+// Point collection/key at this job. A finished video stays on the key until the
+// replacement is itself finished. next_job_id holds that waiting replacement.
+/**
+ * @return array{collection:string,logical_key:string,created:bool,replaced:bool,pending:bool}
+ */
 function assign_placement(string $jobId, string $collection, string $key): array
 {
     return db_atomic(function () use ($jobId, $collection, $key): array {
         $collection = canonical_collection($collection);
         $key = canonical_key($collection, $key);
-        $existing = db()->prepare('SELECT job_id FROM placements WHERE collection = ? AND logical_key = ?');
+        $incoming = job_by_id($jobId);
+        if ($incoming === null) {
+            throw new InvalidArgumentException('Not found');
+        }
+        $existing = db()->prepare('SELECT job_id, next_job_id FROM placements WHERE collection = ? AND logical_key = ?');
         $existing->execute([$collection, $key]);
-        $previous = $existing->fetchColumn();
-        $statement = db()->prepare('INSERT INTO placements (collection, logical_key, job_id) VALUES (?,?,?) AS new ON DUPLICATE KEY UPDATE job_id = new.job_id, updated_at = CURRENT_TIMESTAMP');
-        $statement->execute([$collection, $key, $jobId]);
-        $hadKey = is_string($previous) && $previous !== '';
+        $row = $existing->fetch();
+        if (!is_array($row)) {
+            $statement = db()->prepare('INSERT INTO placements (collection, logical_key, job_id, next_job_id) VALUES (?,?,?,NULL)');
+            $statement->execute([$collection, $key, $jobId]);
+            return [
+                'collection' => $collection,
+                'logical_key' => $key,
+                'created' => true,
+                'replaced' => false,
+                'pending' => false,
+            ];
+        }
+
+        $currentId = (string) $row['job_id'];
+        $nextId = is_string($row['next_job_id'] ?? null) ? $row['next_job_id'] : '';
+        if ($currentId === $jobId) {
+            if ($nextId === $jobId) {
+                $clear = db()->prepare('UPDATE placements SET next_job_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE collection = ? AND logical_key = ?');
+                $clear->execute([$collection, $key]);
+            }
+            return [
+                'collection' => $collection,
+                'logical_key' => $key,
+                'created' => false,
+                'replaced' => false,
+                'pending' => false,
+            ];
+        }
+
+        $currentReady = job_is_completed(job_by_id($currentId));
+        $incomingReady = job_is_completed($incoming);
+        if ($incomingReady || !$currentReady) {
+            $statement = db()->prepare('UPDATE placements SET job_id = ?, next_job_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE collection = ? AND logical_key = ?');
+            $statement->execute([$jobId, $collection, $key]);
+            return [
+                'collection' => $collection,
+                'logical_key' => $key,
+                'created' => false,
+                'replaced' => true,
+                'pending' => false,
+            ];
+        }
+
+        $statement = db()->prepare('UPDATE placements SET next_job_id = ?, updated_at = CURRENT_TIMESTAMP WHERE collection = ? AND logical_key = ?');
+        $statement->execute([$jobId, $collection, $key]);
         return [
             'collection' => $collection,
             'logical_key' => $key,
-            'created' => !$hadKey,
-            'replaced' => $hadKey && $previous !== $jobId,
+            'created' => false,
+            'replaced' => true,
+            'pending' => true,
         ];
     });
 }
 
+// Copy next_job_id onto job_id only when this finished job is still the waiter.
+function promote_finished_job(string $jobId): void
+{
+    if (!job_is_completed(job_by_id($jobId))) {
+        return;
+    }
+    $statement = db()->prepare('UPDATE placements SET job_id = next_job_id, next_job_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE next_job_id = ?');
+    $statement->execute([$jobId]);
+}
+
+// A worker that died after marking a job completed can leave next_job_id set.
+function promote_ready_placements(): void
+{
+    $statement = db()->query(
+        "SELECT DISTINCT p.next_job_id
+         FROM placements p
+         JOIN jobs j ON j.id = p.next_job_id
+         WHERE p.next_job_id IS NOT NULL AND j.status = 'completed'"
+    );
+    foreach ($statement->fetchAll() as $row) {
+        $id = is_array($row) ? ($row['next_job_id'] ?? null) : null;
+        if (is_string($id) && $id !== '') {
+            promote_finished_job($id);
+        }
+    }
+}
+
+// Drop this job from every key. A waiting replacement inherits a key whose
+// current video is the job being removed. The published files of other jobs stay.
+function release_job_placements(string $jobId): void
+{
+    $clearNext = db()->prepare('UPDATE placements SET next_job_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE next_job_id = ?');
+    $clearNext->execute([$jobId]);
+    $handOff = db()->prepare('UPDATE placements SET job_id = next_job_id, next_job_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND next_job_id IS NOT NULL');
+    $handOff->execute([$jobId]);
+    $drop = db()->prepare('DELETE FROM placements WHERE job_id = ?');
+    $drop->execute([$jobId]);
+}
+
 function job_placements(string $id): array
 {
-    $statement = db()->prepare('SELECT collection, logical_key FROM placements WHERE job_id = ? ORDER BY collection, logical_key');
-    $statement->execute([$id]);
+    $statement = db()->prepare('SELECT collection, logical_key, job_id, next_job_id FROM placements WHERE job_id = ? OR next_job_id = ? ORDER BY collection, logical_key');
+    $statement->execute([$id, $id]);
     $url = public_base_url();
     $rows = [];
     foreach ($statement->fetchAll() as $row) {
@@ -1838,11 +1984,13 @@ function job_placements(string $id): array
         }
         $path = '/watch/' . rawurlencode($row['collection']) . '/' . rawurlencode($row['logical_key']);
         $embed = '/embed/' . rawurlencode($row['collection']) . '/' . rawurlencode($row['logical_key']);
+        $pending = (string) ($row['next_job_id'] ?? '') === $id && (string) $row['job_id'] !== $id;
         $rows[] = [
             'collection' => $row['collection'],
             'logical_key' => $row['logical_key'],
             'watch_url' => $url . $path,
             'embed_url' => $url . $embed,
+            'pending' => $pending,
         ];
     }
     return $rows;
@@ -1859,7 +2007,7 @@ function jobs_in_collection_clause(string $collection, string $alias = 'jobs'): 
     $real = realpath($folder);
     $prefix = ($real !== false ? $real : $folder) . '/';
     $like = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $prefix) . '%';
-    $sql = "(EXISTS (SELECT 1 FROM placements p WHERE p.job_id = {$alias}.id AND p.collection = ?) OR {$alias}.source_path LIKE ? ESCAPE '!')";
+    $sql = "(EXISTS (SELECT 1 FROM placements p WHERE p.collection = ? AND (p.job_id = {$alias}.id OR p.next_job_id = {$alias}.id)) OR {$alias}.source_path LIKE ? ESCAPE '!')";
     return [$sql, [$collection, $like]];
 }
 
@@ -1870,8 +2018,8 @@ function job_is_visible(array $job): bool
     if (actor_is_super()) {
         return true;
     }
-    $statement = db()->prepare('SELECT collection FROM placements WHERE job_id = ?');
-    $statement->execute([(string) $job['id']]);
+    $statement = db()->prepare('SELECT collection FROM placements WHERE job_id = ? OR next_job_id = ?');
+    $statement->execute([(string) $job['id'], (string) $job['id']]);
     foreach ($statement->fetchAll() as $row) {
         if (collection_is_visible((string) $row['collection'])) {
             return true;
@@ -1949,7 +2097,7 @@ function format_elapsed(?int $seconds): string
 function job_logical_key_expr(string $collection): array
 {
     return [
-        '(SELECT MIN(p.logical_key) FROM placements p WHERE p.job_id = j.id AND p.collection = ?)',
+        '(SELECT MIN(p.logical_key) FROM placements p WHERE p.collection = ? AND (p.job_id = j.id OR p.next_job_id = j.id))',
         [$collection],
     ];
 }
@@ -1968,7 +2116,7 @@ function list_jobs(array $options): array
     $orders = [
         'title' => "CASE WHEN TRIM(j.title) = '' THEN j.original_name ELSE j.title END",
         'status' => 'j.status',
-        'collection' => "(SELECT MIN(collection) FROM placements WHERE job_id = j.id)",
+        'collection' => "(SELECT MIN(collection) FROM placements WHERE job_id = j.id OR next_job_id = j.id)",
         'created' => 'j.created_at',
         'views' => 'j.views',
     ];
@@ -1979,11 +2127,11 @@ function list_jobs(array $options): array
     $query = trim((string) ($options['q'] ?? ''));
     if ($query !== '') {
         $like = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $query) . '%';
-        $placement = "EXISTS (SELECT 1 FROM placements s WHERE s.job_id = j.id AND (s.collection LIKE ? ESCAPE '!' OR s.logical_key LIKE ? ESCAPE '!'))";
+        $placement = "EXISTS (SELECT 1 FROM placements s WHERE (s.job_id = j.id OR s.next_job_id = j.id) AND (s.collection LIKE ? ESCAPE '!' OR s.logical_key LIKE ? ESCAPE '!'))";
         $placementParams = [$like, $like];
         if (is_array($visible) && $visible !== []) {
             $marks = implode(',', array_fill(0, count($visible), '?'));
-            $placement = "EXISTS (SELECT 1 FROM placements s WHERE s.job_id = j.id AND s.collection IN ($marks) AND (s.collection LIKE ? ESCAPE '!' OR s.logical_key LIKE ? ESCAPE '!'))";
+            $placement = "EXISTS (SELECT 1 FROM placements s WHERE (s.job_id = j.id OR s.next_job_id = j.id) AND s.collection IN ($marks) AND (s.collection LIKE ? ESCAPE '!' OR s.logical_key LIKE ? ESCAPE '!'))";
             $placementParams = array_merge($visible, [$like, $like]);
         }
         $where[] = "(j.id LIKE ? ESCAPE '!' OR j.title LIKE ? ESCAPE '!' OR j.original_name LIKE ? ESCAPE '!' OR j.tags LIKE ? ESCAPE '!' OR $placement)";
@@ -2093,15 +2241,17 @@ function list_collection(string $name): ?array
     if (!is_string($collection)) {
         return null;
     }
-    $statement = db()->prepare('SELECT p.logical_key, p.job_id, j.title, j.status FROM placements p JOIN jobs j ON j.id = p.job_id WHERE p.collection = ? ORDER BY p.logical_key');
+    $statement = db()->prepare('SELECT p.logical_key, p.job_id, p.next_job_id, j.title, j.status FROM placements p JOIN jobs j ON j.id = p.job_id WHERE p.collection = ? ORDER BY p.logical_key');
     $statement->execute([$collection]);
     $url = public_base_url();
     $items = [];
     foreach ($statement->fetchAll() as $row) {
         $path = rawurlencode($collection) . '/' . rawurlencode($row['logical_key']);
+        $next = $row['next_job_id'] ?? null;
         $items[] = [
             'logical_key' => $row['logical_key'],
             'job_id' => $row['job_id'],
+            'next_job_id' => is_string($next) && $next !== '' ? $next : null,
             'title' => $row['title'],
             'status' => $row['status'],
             'watch_url' => $url . '/watch/' . $path,
@@ -2815,8 +2965,8 @@ function job_keys_in_collection(string $jobId, string $collection): array
     if (!is_content_id($jobId) || $collection === '') {
         return [];
     }
-    $statement = db()->prepare('SELECT logical_key FROM placements WHERE job_id = ? AND collection = ? ORDER BY logical_key');
-    $statement->execute([$jobId, $collection]);
+    $statement = db()->prepare('SELECT logical_key FROM placements WHERE collection = ? AND (job_id = ? OR next_job_id = ?) ORDER BY logical_key');
+    $statement->execute([$collection, $jobId, $jobId]);
     $keys = [];
     foreach ($statement->fetchAll() as $row) {
         if (is_array($row) && is_string($row['logical_key'] ?? null) && $row['logical_key'] !== '') {
@@ -3061,7 +3211,7 @@ function prepare_job_file(string $source, string $original, string $title, bool 
  * The job row and its logical key commit together. A new copy is removed if that commit fails.
  *
  * @param array{destination:string,stamp:array{size:int,mtime:int,inode:int},id:string,original:string,title:string,captions:bool,wroteFile:bool} $prepared
- * @return array{job:array<string,mixed>,placement:?array{collection:string,logical_key:string,created:bool,replaced:bool}}
+ * @return array{job:array<string,mixed>,placement:?array{collection:string,logical_key:string,created:bool,replaced:bool,pending:bool}}
  */
 function commit_job(array $prepared, string $collection, string $key): array
 {
@@ -3138,7 +3288,7 @@ function write_job_row(array $prepared, string $collection = ''): array
 /**
  * Queue a collection file and point its logical key at the job, in one commit.
  *
- * @return array{job:array<string,mixed>,placement:?array{collection:string,logical_key:string,created:bool,replaced:bool}}
+ * @return array{job:array<string,mixed>,placement:?array{collection:string,logical_key:string,created:bool,replaced:bool,pending:bool}}
  */
 function enqueue_job_row(string $source, string $original, string $title, bool $captions, ?string $collectionsRel, string $collection, string $key): array
 {
@@ -4065,8 +4215,7 @@ function delete_job(array $job): void
             remove_tree($real);
         }
     }
-    $statement = db()->prepare('DELETE FROM placements WHERE job_id=?');
-    $statement->execute([$id]);
+    release_job_placements($id);
     $statement = db()->prepare('DELETE FROM jobs WHERE id=?');
     $statement->execute([$id]);
     $log = job_log_path($id);

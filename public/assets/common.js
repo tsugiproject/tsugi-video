@@ -138,7 +138,7 @@ function slotLines(td, job){
   small.className='nowrap';
   const link=document.createElement('a');
   link.href=slot.watch_url;link.target='_blank';link.rel='noopener';
-  link.textContent=slot.collection+' / '+slot.logical_key;
+  link.textContent=slot.collection+' / '+slot.logical_key+(slot.pending?' (waiting)':'');
   small.append(link, copyEmbedButton(slot.embed_url));td.append(small);
  }
 }

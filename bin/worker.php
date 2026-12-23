@@ -136,6 +136,7 @@ if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
 
 init_db();
 require_media_mount();
+promote_ready_placements();
 
 // Claim one queued job. The named lock is the same one a delete or enqueue holds,
 // so the file cannot disappear between the busy check and this claim. The row
@@ -416,6 +417,7 @@ try {
     $wroteCaptions = is_file($final . '/captions.vtt') ? 1 : 0;
     $statement = db()->prepare("UPDATE jobs SET status='completed', stage='completed', progress=100, caption_sha256=?, captions_update_at=CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END, finished_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?");
     $statement->execute([$preparedHash, $wroteCaptions, $id]);
+    promote_finished_job($id);
     logmsg('Completed in ' . format_elapsed(time() - $runStarted));
     echo "Completed $id\n";
 } catch (Throwable $error) {

@@ -34,16 +34,22 @@ CREATE TABLE IF NOT EXISTS jobs (
   KEY jobs_status_created (status, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- A collection plus a logical key points at one video. Uploading that pair again
--- moves the pointer. The previous file stays addressable by its hash.
+-- A collection plus a logical key points at one video. job_id is the video
+-- playing now. next_job_id is a replacement that is still encoding. When that
+-- job finishes, and next_job_id still names it, the key moves. A finished key
+-- keeps playing the current video until then. The previous file stays
+-- addressable by its hash.
 CREATE TABLE IF NOT EXISTS placements (
   collection VARCHAR(64) NOT NULL,
   logical_key VARCHAR(255) NOT NULL,
   job_id CHAR(64) NOT NULL,
+  next_job_id CHAR(64) NULL,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (collection, logical_key),
   KEY placements_job (job_id),
-  CONSTRAINT placements_job FOREIGN KEY (job_id) REFERENCES jobs (id) ON DELETE CASCADE
+  KEY placements_next_job (next_job_id),
+  CONSTRAINT placements_job FOREIGN KEY (job_id) REFERENCES jobs (id) ON DELETE CASCADE,
+  CONSTRAINT placements_next_job FOREIGN KEY (next_job_id) REFERENCES jobs (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS users (

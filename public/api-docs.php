@@ -33,7 +33,7 @@ $play = public_base_url();
 
     <section>
         <p>Every <code>/api/</code> call needs the admin user and password, or a Bearer token from <code>config.php</code>. These examples use the token. curl and Python do not send an Origin header, which is what the write check expects. A browser on another site cannot call the write endpoints with the admin password. When <code>manage_url</code> is a different host, open these examples on that host. The public host serves watch pages, embed pages, collection playlists, and JSON Catalogs only.</p>
-        <p>The API queues work. Cron starts the worker. A request handled by Apache does not start one, because an Apache restart would kill it. The same file uploaded again is the same job. A new file uploaded with an existing collection and logical key becomes the video at that key.</p>
+        <p>The API queues work. Cron starts the worker. A request handled by Apache does not start one, because an Apache restart would kill it. The same file uploaded again is the same job. A new file uploaded with an existing collection and logical key becomes the video at that key after that encode finishes. Until then the finished video already at that key keeps playing.</p>
         <nav>
             <a href="#setup">Setup</a>
             <a href="#list">List</a>
@@ -253,7 +253,7 @@ $play = public_base_url();
 
     <section id="catalog">
         <h2>List collections</h2>
-        <p><code>GET /api/collections</code> with no <code>q</code> returns every collection name. <code>GET /api/collections/{collection}</code> returns every logical key in that collection and the video it points at. An unknown collection is 404. The name match ignores capitalization.</p>
+        <p><code>GET /api/collections</code> with no <code>q</code> returns every collection name. <code>GET /api/collections/{collection}</code> returns every logical key in that collection and the video it points at. <code>next_job_id</code> is a replacement that is still encoding, or null. An unknown collection is 404. The name match ignores capitalization.</p>
         <?php example(
             <<<'SH'
             curl -sS -H "Authorization: Bearer $TOKEN" \

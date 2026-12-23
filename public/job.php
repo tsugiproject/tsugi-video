@@ -114,7 +114,7 @@ if ($seconds !== null && $seconds > 0) {
                         —
                     <?php else: ?>
                         <?php foreach ($placements as $slot): ?>
-                            <div class="nowrap"><?= e('(' . $slot['collection'] . ', ' . $slot['logical_key'] . ')') ?> <a href="<?= e(public_url('/watch/' . rawurlencode($slot['collection']))) ?>" target="_blank" rel="noopener">Collection</a><?php if ($ready): ?> · <a href="<?= e($slot['watch_url']) ?>" target="_blank" rel="noopener">Watch</a> · <a href="<?= e($slot['embed_url']) ?>" target="_blank" rel="noopener">Embed</a> / <button type="button" class="texty" data-copy="<?= e($slot['embed_url']) ?>">Copy embed</button><?php endif; ?></div>
+                            <div class="nowrap"><?= e('(' . $slot['collection'] . ', ' . $slot['logical_key'] . ')') ?><?php if (!empty($slot['pending'])): ?> waiting<?php endif; ?> <a href="<?= e(public_url('/watch/' . rawurlencode($slot['collection']))) ?>" target="_blank" rel="noopener">Collection</a><?php if ($ready && empty($slot['pending'])): ?> · <a href="<?= e($slot['watch_url']) ?>" target="_blank" rel="noopener">Watch</a> · <a href="<?= e($slot['embed_url']) ?>" target="_blank" rel="noopener">Embed</a> / <button type="button" class="texty" data-copy="<?= e($slot['embed_url']) ?>">Copy embed</button><?php endif; ?></div>
                         <?php endforeach; ?>
                     <?php endif; ?>
                 </td>
