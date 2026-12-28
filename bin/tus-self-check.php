@@ -44,6 +44,9 @@ expect_throw('absolute path', static fn () => tus_relative('/etc/passwd.mp4'));
 expect_throw('traversal', static fn () => tus_relative('foo/../../clip.mp4'));
 expect_throw('hidden segment', static fn () => tus_relative('.hidden/clip.mp4'));
 expect_throw('script', static fn () => tus_relative('notes.php'));
+expect_throw('caption-sources folder', static fn () => tus_relative('caption-sources/clip.vtt'));
+expect_throw('nested caption-sources folder', static fn () => tus_relative('lesson-01/Caption-Sources/clip.vtt'));
+expect_same('captions folder still stores', tus_relative('captions/lesson-01/clip.vtt'), 'captions/lesson-01/clip.vtt');
 
 $issued = tus_issue_token(7, 'PY4E');
 $read = tus_read_token($issued['token']);

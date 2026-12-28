@@ -63,9 +63,18 @@ function say(message) {
   if (status) status.textContent = message || '';
 }
 
-function inboxRelative(file) {
+function inboxParts(file) {
   const raw = String((file.meta && file.meta.relativePath) || file.relativePath || file.name || '');
-  const parts = raw.split(/[/\\]/).filter((part) => part && part !== '.');
+  return raw.split(/[/\\]/).filter((part) => part && part !== '.');
+}
+
+function skippedFolder(parts, skipFolders) {
+  const skip = new Set((skipFolders || []).map((name) => String(name).toLowerCase()));
+  return parts.slice(0, -1).some((part) => skip.has(part.toLowerCase()));
+}
+
+function inboxRelative(file) {
+  const parts = inboxParts(file);
   if (parts.some((part) => part === '..')) {
     return new Error('That file path is not allowed');
   }
@@ -250,11 +259,13 @@ async function mount(slug) {
   }
   if (ticket !== loading) return;
   const extensions = data.extensions || [];
+  const skipFolders = data.skip_folders || [];
   const uppy = new Uppy({
     id: 'tsugi-' + data.user + '-' + slug,
     autoProceed: false,
     restrictions: { maxFileSize: data.max_bytes },
     onBeforeFileAdded(file) {
+      if (skippedFolder(inboxParts(file), skipFolders)) return false;
       const relative = inboxRelative(file);
       if (relative instanceof Error) return relative;
       if (!relative || !allowed(relative, extensions)) return false;

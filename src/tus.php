@@ -123,6 +123,23 @@ function tus_extensions(): array
     return array_merge(video_extensions(), ['yaml', 'yml', 'txt', 'vtt', 'srt']);
 }
 
+// Folder names a drop leaves behind. The match ignores capitalization.
+/** @return list<string> */
+function tus_skip_folders(): array
+{
+    return ['caption-sources'];
+}
+
+function tus_skipped_folder(string $name): bool
+{
+    foreach (tus_skip_folders() as $skip) {
+        if (strcasecmp($name, $skip) === 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 function tus_secret(): string
 {
     $token = (string) (cfg()['api_token'] ?? '');
@@ -210,9 +227,13 @@ function tus_relative(string $relative): string
     if (strlen($relative) > 500) {
         throw new InvalidArgumentException('That path is too long');
     }
-    foreach (explode('/', $relative) as $part) {
+    $parts = explode('/', $relative);
+    foreach ($parts as $index => $part) {
         if (strlen($part) > 255 || str_starts_with($part, '.')) {
             throw new InvalidArgumentException('Invalid collection path');
+        }
+        if ($index < count($parts) - 1 && tus_skipped_folder($part)) {
+            throw new InvalidArgumentException('That folder is not uploaded');
         }
     }
     $extension = strtolower(pathinfo($relative, PATHINFO_EXTENSION));
@@ -430,6 +451,7 @@ function tus_session(string $slug): array
         'concurrent' => tus_concurrent(),
         'max_bytes' => tus_max_bytes(),
         'extensions' => tus_extensions(),
+        'skip_folders' => tus_skip_folders(),
         'user' => (int) $user['id'],
         'collection' => $slug,
     ];
