@@ -3437,23 +3437,6 @@ function catalog_path_job_describes_file(?array $job, int $size): bool
     return (int) $job['bytes'] === $size;
 }
 
-// Fill a missing job length from the file that job actually reads.
-function catalog_stamp_source_bytes(string $jobId, mixed $bytes, string $sourcePath): ?int
-{
-    if ($bytes !== null) {
-        return (int) $bytes;
-    }
-    if ($sourcePath === '' || !is_file($sourcePath)) {
-        return null;
-    }
-    $size = filesize($sourcePath);
-    if ($size === false) {
-        return null;
-    }
-    db()->prepare('UPDATE jobs SET source_bytes=? WHERE id=? AND source_bytes IS NULL')->execute([(int) $size, $jobId]);
-    return (int) $size;
-}
-
 /**
  * Placements in this collection, with the job each key plays and any waiting replacement.
  *
@@ -3463,8 +3446,8 @@ function collection_placement_jobs(string $slug): array
 {
     $statement = db()->prepare(
         'SELECT p.logical_key, p.job_id, p.next_job_id,
-                j.status, j.source_bytes, j.source_path, UNIX_TIMESTAMP(j.finished_at) AS finished, UNIX_TIMESTAMP(j.updated_at) AS updated,
-                n.status AS next_status, n.source_bytes AS next_bytes, n.source_path AS next_source_path,
+                j.status, j.source_bytes, UNIX_TIMESTAMP(j.finished_at) AS finished, UNIX_TIMESTAMP(j.updated_at) AS updated,
+                n.status AS next_status, n.source_bytes AS next_bytes,
                 UNIX_TIMESTAMP(n.finished_at) AS next_finished, UNIX_TIMESTAMP(n.updated_at) AS next_updated
          FROM placements p
          INNER JOIN jobs j ON j.id = p.job_id
@@ -3478,11 +3461,11 @@ function collection_placement_jobs(string $slug): array
         $placed[placement_lookup_key((string) $row['logical_key'])] = [
             'id' => (string) $row['job_id'],
             'status' => (string) $row['status'],
-            'bytes' => catalog_stamp_source_bytes((string) $row['job_id'], $row['source_bytes'], (string) ($row['source_path'] ?? '')),
+            'bytes' => $row['source_bytes'] === null ? null : (int) $row['source_bytes'],
             'when' => $row['finished'] !== null ? (int) $row['finished'] : (int) $row['updated'],
             'next_id' => $nextId,
             'next_status' => $nextId === null ? null : (string) ($row['next_status'] ?? ''),
-            'next_bytes' => $nextId === null ? null : catalog_stamp_source_bytes($nextId, $row['next_bytes'], (string) ($row['next_source_path'] ?? '')),
+            'next_bytes' => $nextId === null || $row['next_bytes'] === null ? null : (int) $row['next_bytes'],
             'next_when' => $nextId === null ? 0 : ($row['next_finished'] !== null ? (int) $row['next_finished'] : (int) $row['next_updated']),
         ];
     }

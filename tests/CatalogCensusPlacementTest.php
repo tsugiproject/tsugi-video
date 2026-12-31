@@ -82,23 +82,34 @@ class CatalogCensusPlacementTest extends SchemaCase
     public function testAnUnknownPlacementLengthDoesNotCoverAChangedCopy(): void
     {
         $file = $this->borrowedCopy('same-bytes', false);
-        $original = tempnam(sys_get_temp_dir(), 'census-src-');
-        $this->assertNotFalse($original);
-        $this->files[] = $original;
-        $this->assertNotFalse(file_put_contents($original, 'same-bytes'));
-        db()->prepare('UPDATE jobs SET source_path=? WHERE id=?')->execute([$original, $file['id']]);
         assign_placement($file['id'], $this->slug, 'intro');
-
-        $covered = collection_catalog_census($this->slug);
-        $this->assertSame(0, $covered['new']);
-
-        $path = collections_root() . '/' . $this->slug . '/lesson.mp4';
-        $this->assertNotFalse(file_put_contents($path, 'same-bytes-but-longer'));
 
         $census = collection_catalog_census($this->slug);
         $this->assertSame(1, $census['new']);
         $this->assertSame('None', $this->folderJob('lesson.mp4'));
         $this->assertCount(1, list_collection_files($this->slug));
+        $kept = job_by_id($file['id']);
+        $this->assertIsArray($kept);
+        $this->assertNull($kept['source_bytes']);
+    }
+
+    public function testAReplacedLegacySourceDoesNotBackfillTheJobLength(): void
+    {
+        $file = $this->borrowedCopy('same-bytes', false);
+        $original = tempnam(sys_get_temp_dir(), 'census-src-');
+        $this->assertNotFalse($original);
+        $this->files[] = $original;
+        $this->assertNotFalse(file_put_contents($original, 'same-bytes-but-longer'));
+        db()->prepare('UPDATE jobs SET source_path=? WHERE id=?')->execute([$original, $file['id']]);
+        assign_placement($file['id'], $this->slug, 'intro');
+
+        $census = collection_catalog_census($this->slug);
+        $this->assertSame(1, $census['new']);
+        $this->assertSame('None', $this->folderJob('lesson.mp4'));
+        $this->assertCount(1, list_collection_files($this->slug));
+        $kept = job_by_id($file['id']);
+        $this->assertIsArray($kept);
+        $this->assertNull($kept['source_bytes']);
     }
 
     public function testAMatchingPlacementSupersedesAStalePathJob(): void
