@@ -3387,8 +3387,102 @@ function collection_catalog_meta(string $collectionDir): array
     return $meta;
 }
 
-// Name and length only. A file is new when it is in the folder and no queued,
-// processing, or completed job has that path and that byte length. Process still hashes.
+// A yaml key already placed in this collection. A blank key uses the file path.
+function catalog_logical_key(string $relative, string $named): string
+{
+    $named = trim($named);
+    try {
+        return $named !== '' ? placement_token($named) : logical_key_from_path($relative);
+    } catch (InvalidArgumentException) {
+        return '';
+    }
+}
+
+// Queued, processing, or completed, and the same length when the job recorded one.
+/**
+ * @param array{status?:mixed,source_bytes?:mixed} $job
+ */
+function catalog_job_covers_file(array $job, int $size): bool
+{
+    if (!in_array((string) ($job['status'] ?? ''), ['queued', 'processing', 'completed'], true)) {
+        return false;
+    }
+    if (($job['source_bytes'] ?? null) === null) {
+        return true;
+    }
+    return (int) $job['source_bytes'] === $size;
+}
+
+/**
+ * Placements in this collection, with the job each key plays and any waiting replacement.
+ *
+ * @return array<string, array{id:string,status:string,bytes:?int,when:int,next_id:?string,next_status:?string,next_bytes:?int,next_when:int}>
+ */
+function collection_placement_jobs(string $slug): array
+{
+    $statement = db()->prepare(
+        'SELECT p.logical_key, p.job_id, p.next_job_id,
+                j.status, j.source_bytes, UNIX_TIMESTAMP(j.finished_at) AS finished, UNIX_TIMESTAMP(j.updated_at) AS updated,
+                n.status AS next_status, n.source_bytes AS next_bytes,
+                UNIX_TIMESTAMP(n.finished_at) AS next_finished, UNIX_TIMESTAMP(n.updated_at) AS next_updated
+         FROM placements p
+         INNER JOIN jobs j ON j.id = p.job_id
+         LEFT JOIN jobs n ON n.id = p.next_job_id
+         WHERE p.collection = ?'
+    );
+    $statement->execute([$slug]);
+    $placed = [];
+    foreach ($statement->fetchAll() as $row) {
+        $nextId = is_string($row['next_job_id'] ?? null) && $row['next_job_id'] !== '' ? $row['next_job_id'] : null;
+        $placed[(string) $row['logical_key']] = [
+            'id' => (string) $row['job_id'],
+            'status' => (string) $row['status'],
+            'bytes' => $row['source_bytes'] === null ? null : (int) $row['source_bytes'],
+            'when' => $row['finished'] !== null ? (int) $row['finished'] : (int) $row['updated'],
+            'next_id' => $nextId,
+            'next_status' => $nextId === null ? null : (string) ($row['next_status'] ?? ''),
+            'next_bytes' => $nextId === null || $row['next_bytes'] === null ? null : (int) $row['next_bytes'],
+            'next_when' => $nextId === null ? 0 : ($row['next_finished'] !== null ? (int) $row['next_finished'] : (int) $row['next_updated']),
+        ];
+    }
+    return $placed;
+}
+
+/**
+ * The placed job that matches this file length, preferring a waiting replacement.
+ *
+ * @param array{id:string,status:string,bytes:?int,when:int,next_id:?string,next_status:?string,next_bytes:?int,next_when:int}|null $placed
+ * @return array{when:int,busy:bool,status:string,bytes:?int,id:string}|null
+ */
+function catalog_placement_job(?array $placed, int $size): ?array
+{
+    if ($placed === null) {
+        return null;
+    }
+    if ($placed['next_id'] !== null && catalog_job_covers_file(['status' => $placed['next_status'], 'source_bytes' => $placed['next_bytes']], $size)) {
+        $status = (string) $placed['next_status'];
+        return [
+            'when' => $placed['next_when'],
+            'busy' => in_array($status, ['queued', 'processing'], true),
+            'status' => $status,
+            'bytes' => $placed['next_bytes'],
+            'id' => $placed['next_id'],
+        ];
+    }
+    if (!catalog_job_covers_file(['status' => $placed['status'], 'source_bytes' => $placed['bytes']], $size)) {
+        return null;
+    }
+    return [
+        'when' => $placed['when'],
+        'busy' => in_array($placed['status'], ['queued', 'processing'], true),
+        'status' => $placed['status'],
+        'bytes' => $placed['bytes'],
+        'id' => $placed['id'],
+    ];
+}
+
+// Name, length, and placement. A file is new when it is in the folder and neither
+// a job at that path nor this collection's key covers that byte length. Process still hashes.
 function collection_catalog_census(string $slug): array
 {
     $slug = require_collection($slug);
@@ -3404,9 +3498,11 @@ function collection_catalog_census(string $slug): array
     foreach ($statement->fetchAll() as $row) {
         $jobs[(string) $row['source_path']][] = $row;
     }
+    $placed = collection_placement_jobs($slug);
+    $named = collection_catalog_meta($base);
     $extensions = video_extensions();
     $stamp = db()->prepare('UPDATE jobs SET source_bytes=? WHERE id=? AND source_bytes IS NULL');
-    foreach (array_keys(collection_catalog_meta($base)) as $relative) {
+    foreach ($named as $relative => $meta) {
         $extension = strtolower(pathinfo($relative, PATHINFO_EXTENSION));
         if (!in_array($extension, $extensions, true)) {
             continue;
@@ -3436,6 +3532,10 @@ function collection_catalog_census(string $slug): array
                 $known = true;
                 break;
             }
+        }
+        if (!$known) {
+            $key = catalog_logical_key($relative, (string) ($meta['logical_key'] ?? ''));
+            $known = $key !== '' && catalog_placement_job($placed[$key] ?? null, (int) $size) !== null;
         }
         if (!$known) {
             $counts['new']++;
@@ -3610,6 +3710,7 @@ function list_collection_files(string $slug): array
     }
     $named = collection_catalog_meta($base);
     $handled = collection_handled_paths($base);
+    $placed = collection_placement_jobs($slug);
     $extensions = video_extensions();
     $paths = [];
     $stack = [$base];
@@ -3655,15 +3756,20 @@ function list_collection_files(string $slug): array
             continue;
         }
         $relative = substr($real, strlen($base) + 1);
+        $size = (int) (filesize($real) ?: 0);
+        $key = catalog_logical_key($relative, (string) ($named[$relative]['logical_key'] ?? ''));
+        if ($known === null && $key !== '' && catalog_placement_job($placed[$key] ?? null, $size) !== null) {
+            continue;
+        }
         $meta = $named[$relative] ?? ['title' => '', 'logical_key' => ''];
         $title = (string) $meta['title'];
         $shown = ($title !== '' ? $title . ' — ' : '') . $relative;
         $files[] = [
             'path' => $relative,
-            'bytes' => (int) (filesize($real) ?: 0),
+            'bytes' => $size,
             'title' => $title,
             'logical_key' => (string) $meta['logical_key'],
-            'label' => $shown . ' (' . format_bytes((int) (filesize($real) ?: 0)) . ')',
+            'label' => $shown . ' (' . format_bytes($size) . ')',
         ];
     }
     return $files;
@@ -3852,6 +3958,35 @@ function collection_folder(string $slug, string $relative = ''): array
         $busy[] = (string) $path;
         if ($realJob !== false) {
             $busy[] = $realJob;
+        }
+    }
+    $named = collection_catalog_meta($base);
+    $placed = collection_placement_jobs($slug);
+    foreach ($named as $namedPath => $meta) {
+        $extension = strtolower(pathinfo($namedPath, PATHINFO_EXTENSION));
+        if (!in_array($extension, video_extensions(), true)) {
+            continue;
+        }
+        $placedPath = $base . '/' . $namedPath;
+        if (is_link($placedPath) || !is_file($placedPath)) {
+            continue;
+        }
+        $placedReal = realpath($placedPath);
+        $placedSize = $placedReal === false ? false : filesize($placedReal);
+        if ($placedReal === false || $placedSize === false || !str_starts_with($placedReal, $base . '/')) {
+            continue;
+        }
+        if (isset($jobs[$placedReal]) || isset($jobs[$placedPath])) {
+            continue;
+        }
+        $key = catalog_logical_key($namedPath, (string) ($meta['logical_key'] ?? ''));
+        $info = $key === '' ? null : catalog_placement_job($placed[$key] ?? null, (int) $placedSize);
+        if ($info === null) {
+            continue;
+        }
+        $jobs[$placedReal] = $info;
+        if ($info['busy']) {
+            $busy[] = $placedReal;
         }
     }
     $entries = [];
