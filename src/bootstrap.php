@@ -3398,7 +3398,13 @@ function catalog_logical_key(string $relative, string $named): string
     }
 }
 
-// Queued, processing, or completed, and the same length when the job recorded one.
+// utf8mb4_unicode_ci treats Intro and intro as the same key. PHP array lookups do not.
+function placement_lookup_key(string $key): string
+{
+    return strtolower($key);
+}
+
+// Queued, processing, or completed, and a recorded length that matches the file.
 /**
  * @param array{status?:mixed,source_bytes?:mixed} $job
  */
@@ -3408,9 +3414,44 @@ function catalog_job_covers_file(array $job, int $size): bool
         return false;
     }
     if (($job['source_bytes'] ?? null) === null) {
-        return true;
+        return false;
     }
     return (int) $job['source_bytes'] === $size;
+}
+
+// A path job still describes this file when it is live and the length is unknown or the same.
+/**
+ * @param array{status?:mixed,bytes?:mixed}|null $job
+ */
+function catalog_path_job_describes_file(?array $job, int $size): bool
+{
+    if ($job === null) {
+        return false;
+    }
+    if (!in_array((string) ($job['status'] ?? ''), ['queued', 'processing', 'completed'], true)) {
+        return false;
+    }
+    if (($job['bytes'] ?? null) === null) {
+        return true;
+    }
+    return (int) $job['bytes'] === $size;
+}
+
+// Fill a missing job length from the file that job actually reads.
+function catalog_stamp_source_bytes(string $jobId, mixed $bytes, string $sourcePath): ?int
+{
+    if ($bytes !== null) {
+        return (int) $bytes;
+    }
+    if ($sourcePath === '' || !is_file($sourcePath)) {
+        return null;
+    }
+    $size = filesize($sourcePath);
+    if ($size === false) {
+        return null;
+    }
+    db()->prepare('UPDATE jobs SET source_bytes=? WHERE id=? AND source_bytes IS NULL')->execute([(int) $size, $jobId]);
+    return (int) $size;
 }
 
 /**
@@ -3422,8 +3463,8 @@ function collection_placement_jobs(string $slug): array
 {
     $statement = db()->prepare(
         'SELECT p.logical_key, p.job_id, p.next_job_id,
-                j.status, j.source_bytes, UNIX_TIMESTAMP(j.finished_at) AS finished, UNIX_TIMESTAMP(j.updated_at) AS updated,
-                n.status AS next_status, n.source_bytes AS next_bytes,
+                j.status, j.source_bytes, j.source_path, UNIX_TIMESTAMP(j.finished_at) AS finished, UNIX_TIMESTAMP(j.updated_at) AS updated,
+                n.status AS next_status, n.source_bytes AS next_bytes, n.source_path AS next_source_path,
                 UNIX_TIMESTAMP(n.finished_at) AS next_finished, UNIX_TIMESTAMP(n.updated_at) AS next_updated
          FROM placements p
          INNER JOIN jobs j ON j.id = p.job_id
@@ -3434,14 +3475,14 @@ function collection_placement_jobs(string $slug): array
     $placed = [];
     foreach ($statement->fetchAll() as $row) {
         $nextId = is_string($row['next_job_id'] ?? null) && $row['next_job_id'] !== '' ? $row['next_job_id'] : null;
-        $placed[(string) $row['logical_key']] = [
+        $placed[placement_lookup_key((string) $row['logical_key'])] = [
             'id' => (string) $row['job_id'],
             'status' => (string) $row['status'],
-            'bytes' => $row['source_bytes'] === null ? null : (int) $row['source_bytes'],
+            'bytes' => catalog_stamp_source_bytes((string) $row['job_id'], $row['source_bytes'], (string) ($row['source_path'] ?? '')),
             'when' => $row['finished'] !== null ? (int) $row['finished'] : (int) $row['updated'],
             'next_id' => $nextId,
             'next_status' => $nextId === null ? null : (string) ($row['next_status'] ?? ''),
-            'next_bytes' => $nextId === null || $row['next_bytes'] === null ? null : (int) $row['next_bytes'],
+            'next_bytes' => $nextId === null ? null : catalog_stamp_source_bytes($nextId, $row['next_bytes'], (string) ($row['next_source_path'] ?? '')),
             'next_when' => $nextId === null ? 0 : ($row['next_finished'] !== null ? (int) $row['next_finished'] : (int) $row['next_updated']),
         ];
     }
@@ -3534,8 +3575,8 @@ function collection_catalog_census(string $slug): array
             }
         }
         if (!$known) {
-            $key = catalog_logical_key($relative, (string) ($meta['logical_key'] ?? ''));
-            $known = $key !== '' && catalog_placement_job($placed[$key] ?? null, (int) $size) !== null;
+            $key = collection_file_logical_key($named, $relative);
+            $known = $key !== '' && catalog_placement_job($placed[placement_lookup_key($key)] ?? null, (int) $size) !== null;
         }
         if (!$known) {
             $counts['new']++;
@@ -3752,13 +3793,14 @@ function list_collection_files(string $slug): array
     foreach ($paths as $real) {
         $known = $handled[$real] ?? null;
         $mtime = (int) (filemtime($real) ?: 0);
-        if ($known !== null && ($known['busy'] || $known['when'] >= $mtime)) {
-            continue;
-        }
         $relative = substr($real, strlen($base) + 1);
         $size = (int) (filesize($real) ?: 0);
-        $key = catalog_logical_key($relative, (string) ($named[$relative]['logical_key'] ?? ''));
-        if ($known === null && $key !== '' && catalog_placement_job($placed[$key] ?? null, $size) !== null) {
+        if (catalog_path_job_describes_file($known, $size) && ($known['busy'] || $known['when'] >= $mtime)) {
+            continue;
+        }
+        $key = collection_file_logical_key($named, $relative);
+        $pathStillCurrent = catalog_path_job_describes_file($known, $size);
+        if (!$pathStillCurrent && $key !== '' && catalog_placement_job($placed[placement_lookup_key($key)] ?? null, $size) !== null) {
             continue;
         }
         $meta = $named[$relative] ?? ['title' => '', 'logical_key' => ''];
@@ -3909,6 +3951,67 @@ function collection_path_busy(array $busy, string $real, bool $directory): bool
     return false;
 }
 
+// Key for a collection file: media.yaml when it names one, otherwise the path.
+/**
+ * @param array<string, array{title?:mixed,logical_key?:mixed}> $named
+ */
+function collection_file_logical_key(array $named, string $relative): string
+{
+    return catalog_logical_key($relative, (string) ($named[$relative]['logical_key'] ?? ''));
+}
+
+/**
+ * Mark videos under this folder whose collection key already points at a matching job.
+ * The walk stays inside the folder being listed, including its subfolders, so a parent
+ * folder can still say Has jobs.
+ *
+ * @param array<string, array{title:string,logical_key:string}> $named
+ * @param array<string, array{id:string,status:string,bytes:?int,when:int,next_id:?string,next_status:?string,next_bytes:?int,next_when:int}> $placed
+ * @param array<string, array{when:int,busy:bool,status:string,bytes:?int,id:string}> $jobs
+ */
+function collection_overlay_placed_videos(string $base, string $dir, array $named, array $placed, array &$jobs): void
+{
+    $handle = opendir($dir);
+    if ($handle === false) {
+        return;
+    }
+    while (($name = readdir($handle)) !== false) {
+        if ($name === '.' || $name === '..' || str_starts_with($name, '.')) {
+            continue;
+        }
+        $path = $dir . '/' . $name;
+        if (is_link($path)) {
+            continue;
+        }
+        if (is_dir($path)) {
+            collection_overlay_placed_videos($base, $path, $named, $placed, $jobs);
+            continue;
+        }
+        if (!is_file($path) || str_ends_with($name, '.partial')) {
+            continue;
+        }
+        if (!in_array(strtolower(pathinfo($name, PATHINFO_EXTENSION)), video_extensions(), true)) {
+            continue;
+        }
+        $placedReal = realpath($path);
+        $placedSize = $placedReal === false ? false : filesize($placedReal);
+        if ($placedReal === false || $placedSize === false || !str_starts_with($placedReal, $base . '/')) {
+            continue;
+        }
+        $existing = $jobs[$placedReal] ?? $jobs[$path] ?? null;
+        if (catalog_path_job_describes_file($existing, (int) $placedSize)) {
+            continue;
+        }
+        $relative = substr($placedReal, strlen($base) + 1);
+        $key = collection_file_logical_key($named, $relative);
+        $info = $key === '' ? null : catalog_placement_job($placed[placement_lookup_key($key)] ?? null, (int) $placedSize);
+        if ($info !== null) {
+            $jobs[$placedReal] = $info;
+        }
+    }
+    closedir($handle);
+}
+
 /**
  * One folder of the collection. path is where the listing landed. A missing
  * folder walks up to a folder that is still there.
@@ -3962,33 +4065,7 @@ function collection_folder(string $slug, string $relative = ''): array
     }
     $named = collection_catalog_meta($base);
     $placed = collection_placement_jobs($slug);
-    foreach ($named as $namedPath => $meta) {
-        $extension = strtolower(pathinfo($namedPath, PATHINFO_EXTENSION));
-        if (!in_array($extension, video_extensions(), true)) {
-            continue;
-        }
-        $placedPath = $base . '/' . $namedPath;
-        if (is_link($placedPath) || !is_file($placedPath)) {
-            continue;
-        }
-        $placedReal = realpath($placedPath);
-        $placedSize = $placedReal === false ? false : filesize($placedReal);
-        if ($placedReal === false || $placedSize === false || !str_starts_with($placedReal, $base . '/')) {
-            continue;
-        }
-        if (isset($jobs[$placedReal]) || isset($jobs[$placedPath])) {
-            continue;
-        }
-        $key = catalog_logical_key($namedPath, (string) ($meta['logical_key'] ?? ''));
-        $info = $key === '' ? null : catalog_placement_job($placed[$key] ?? null, (int) $placedSize);
-        if ($info === null) {
-            continue;
-        }
-        $jobs[$placedReal] = $info;
-        if ($info['busy']) {
-            $busy[] = $placedReal;
-        }
-    }
+    collection_overlay_placed_videos($base, $real, $named, $placed, $jobs);
     $entries = [];
     $handle = opendir($real);
     if ($handle === false) {
