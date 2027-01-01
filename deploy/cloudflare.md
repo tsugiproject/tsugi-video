@@ -11,7 +11,7 @@ The app does not send a cache lifetime for playlists, segments, captions, or fil
 **Caching → Cache Rules.** One rule:
 
 ```
-(http.host eq "video.tsugi.org" and (starts_with(http.request.uri.path, "/assets/") or (starts_with(http.request.uri.path, "/media/") and (not ends_with(http.request.uri.path, ".vtt") or starts_with(http.request.uri.query, "v=")))))
+(http.host eq "video.tsugi.org" and (starts_with(http.request.uri.path, "/assets/") or ((starts_with(http.request.uri.path, "/media/") or starts_with(http.request.uri.path, "/captions/")) and (not ends_with(http.request.uri.path, ".vtt") or starts_with(http.request.uri.query, "v=")))))
 ```
 
 - Cache eligibility: Eligible for cache

@@ -259,9 +259,12 @@ try {
             if ($job['status'] !== 'completed') {
                 throw new InvalidArgumentException('Captions can be added after the video is published');
             }
-            $key = $collection === '' ? '' : caption_edit_key($matches[1], $collection, $requestedKey);
-            if ($collection !== '' && $key !== '') {
+            if ($collection !== '') {
                 require_collection($collection);
+                $key = caption_edit_key($matches[1], $collection, $requestedKey);
+                if ($key === '') {
+                    throw new InvalidArgumentException('Choose a key');
+                }
                 $track = save_placement_caption_track($matches[1], $collection, $key, $language, $contents);
                 return ['track' => $track, 'tracks' => playback_captions($matches[1], $collection, $key)['tracks']];
             }
@@ -282,9 +285,12 @@ try {
             if ($job === null || !job_is_visible($job)) {
                 throw new InvalidArgumentException('Not found');
             }
-            $key = $collection === '' ? '' : caption_edit_key($matches[1], $collection, $requestedKey);
-            if ($collection !== '' && $key !== '') {
+            if ($collection !== '') {
                 require_collection($collection);
+                $key = caption_edit_key($matches[1], $collection, $requestedKey);
+                if ($key === '') {
+                    throw new InvalidArgumentException('Choose a key');
+                }
                 delete_placement_caption_track($matches[1], $collection, $key, $matches[2]);
                 return playback_captions($matches[1], $collection, $key)['tracks'];
             }

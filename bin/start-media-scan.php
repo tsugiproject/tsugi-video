@@ -878,16 +878,12 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                             $slot = placement_slot($collection, $key);
                             if (is_array($slot) && (string) $slot['job_id'] === $hash) {
                                 $captionAction = sync_prepared_placement_captions($hash, $collection, $key, $caption, !$dry);
+                            } elseif ($dry) {
+                                $captionAction = preview_prepared_placement_captions($hash, $collection, $key, $caption);
                             }
-                        }
-                        if ($mayUpdate) {
-                            $jobAction = sync_prepared_captions($hash, $caption, job_caption_sha256($existing), !$dry);
-                            if ($jobAction === 'updated') {
-                                $captionAction = 'updated';
-                            } elseif ($captionAction === '') {
-                                $captionAction = $jobAction;
-                            }
-                        } elseif ($captionAction === '' && !$assign) {
+                        } elseif ($mayUpdate) {
+                            $captionAction = sync_prepared_captions($hash, $caption, job_caption_sha256($existing), !$dry);
+                        } else {
                             $totals['captions_left']++;
                             $who = ($owner === null || $owner === '') ? 'no owner' : 'owned by ' . $owner;
                             $storedCaption = job_caption_sha256($existing);
@@ -975,14 +971,8 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                         $caption,
                         true
                     );
-                }
-                if ($keptMayUpdate) {
-                    $jobAction = sync_prepared_captions((string) $job['id'], $caption, job_caption_sha256($job), true);
-                    if ($jobAction === 'updated') {
-                        $captionAction = 'updated';
-                    } elseif ($captionAction === '') {
-                        $captionAction = $jobAction;
-                    }
+                } elseif ($keptMayUpdate) {
+                    $captionAction = sync_prepared_captions((string) $job['id'], $caption, job_caption_sha256($job), true);
                 } elseif ($captionAction === '') {
                     $totals['captions_left']++;
                     $who = ($keptOwner === null || $keptOwner === '') ? 'no owner' : 'owned by ' . $keptOwner;

@@ -41,9 +41,14 @@ if ($backCollection !== '') {
 }
 
 $placementEdit = $editKey !== '';
-$canChange = $placementEdit
-    ? collection_caption_change_allowed($backCollection)
-    : job_change_allowed($job, $backCollection);
+$canChange = false;
+if ($keyError === '') {
+    if ($placementEdit) {
+        $canChange = collection_caption_change_allowed($backCollection);
+    } elseif ($backCollection === '') {
+        $canChange = job_change_allowed($job, $backCollection);
+    }
+}
 $pointerNote = '';
 if ($placementEdit) {
     if ($owner !== null && strcasecmp($owner, $backCollection) !== 0) {
@@ -150,7 +155,7 @@ $watchHref = $placementEdit
     </section>
 </main>
 <script>window.VIDEO_BASE=<?= json_encode(base_path(), JSON_UNESCAPED_SLASHES) ?>;window.CAPTION_JOB=<?= json_encode($id) ?>;window.CAPTION_COLLECTION=<?= json_encode($backCollection) ?>;window.CAPTION_KEY=<?= json_encode($editKey) ?>;window.CAPTION_NAMES=<?= json_encode($names, JSON_UNESCAPED_UNICODE) ?>;</script>
-<?php if ($ready && $canChange && $keyChoices === []): ?>
+<?php if ($ready && $canChange): ?>
 <script src="<?= e(url_path('/assets/common.js')) ?>?v=<?= (int) filemtime(__DIR__ . '/assets/common.js') ?>"></script>
 <script src="<?= e(url_path('/assets/captions.js')) ?>?v=<?= (int) filemtime(__DIR__ . '/assets/captions.js') ?>"></script>
 <?php endif; ?>

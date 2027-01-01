@@ -11,16 +11,18 @@ class PlacementCaptionTest extends SchemaCase
     /** @var list<string> */
     private array $dirs = [];
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $storage = realpath(pathof('storage'));
+        $temp = realpath(sys_get_temp_dir());
+        $this->assertNotFalse($storage);
+        $this->assertNotFalse($temp);
+        $this->assertTrue(str_starts_with($storage, $temp . DIRECTORY_SEPARATOR) || $storage === $temp);
+    }
+
     protected function tearDown(): void
     {
-        foreach (['PY4E', 'OTHER'] as $collection) {
-            foreach (['intro', 'review', 'week_2'] as $key) {
-                $dir = placement_caption_dir($collection, $key);
-                if (is_dir($dir)) {
-                    $this->removeTree($dir);
-                }
-            }
-        }
         foreach (array_reverse($this->dirs) as $dir) {
             if (is_dir($dir)) {
                 $this->removeTree($dir);
@@ -50,6 +52,7 @@ class PlacementCaptionTest extends SchemaCase
         assign_placement($id, 'OTHER', 'week_2');
 
         save_placement_caption_track($id, 'OTHER', 'week_2', 'en', "WEBVTT\n\nother captions\n");
+        $this->rememberPlacementCaptions('OTHER', 'week_2');
 
         $other = playback_captions($id, 'OTHER', 'week_2');
         $owner = playback_captions($id, 'PY4E', 'intro');
@@ -73,6 +76,8 @@ class PlacementCaptionTest extends SchemaCase
 
         save_placement_caption_track($id, 'PY4E', 'intro', 'en', "WEBVTT\n\nintro captions\n");
         save_placement_caption_track($id, 'PY4E', 'review', 'en', "WEBVTT\n\nreview captions\n");
+        $this->rememberPlacementCaptions('PY4E', 'intro');
+        $this->rememberPlacementCaptions('PY4E', 'review');
 
         $this->assertTrue(published_placement_caption_matches('PY4E', 'intro', "WEBVTT\n\nintro captions\n"));
         $this->assertTrue(published_placement_caption_matches('PY4E', 'review', "WEBVTT\n\nreview captions\n"));
@@ -87,6 +92,7 @@ class PlacementCaptionTest extends SchemaCase
         assign_placement($id, 'OTHER', 'week_2');
 
         save_placement_caption_track($id, 'OTHER', 'week_2', 'en', "WEBVTT\n\nother captions\n");
+        $this->rememberPlacementCaptions('OTHER', 'week_2');
 
         $tracks = playback_captions($id, 'OTHER', 'week_2')['tracks'];
         $this->assertSame(['en', 'es'], array_column($tracks, 'language'));
@@ -101,6 +107,7 @@ class PlacementCaptionTest extends SchemaCase
         $path = $this->captionFile("WEBVTT\n\nother prepared\n");
 
         $this->assertSame('updated', sync_prepared_placement_captions($id, 'OTHER', 'week_2', $path, true));
+        $this->rememberPlacementCaptions('OTHER', 'week_2');
         $this->assertSame('same', sync_prepared_placement_captions($id, 'OTHER', 'week_2', $path, true));
         $this->assertTrue(published_placement_caption_matches('OTHER', 'week_2', "WEBVTT\n\nother prepared\n"));
         $this->assertTrue(published_caption_text_matches($id, "WEBVTT\n\njob captions\n"));
@@ -126,12 +133,88 @@ class PlacementCaptionTest extends SchemaCase
         $new = $this->publishedJob('new-caption-video', "WEBVTT\n\nnew job\n");
         assign_placement($old, 'OTHER', 'week_2');
         save_placement_caption_track($old, 'OTHER', 'week_2', 'en', "WEBVTT\n\nkey captions\n");
+        $this->rememberPlacementCaptions('OTHER', 'week_2');
 
         assign_placement($new, 'OTHER', 'week_2');
 
         $playback = playback_captions($new, 'OTHER', 'week_2');
         $this->assertTrue($playback['own']);
         $this->assertTrue(published_placement_caption_matches('OTHER', 'week_2', "WEBVTT\n\nkey captions\n"));
+    }
+
+    public function testTheOwningCollectionKeyDoesNotRewriteJobCaptions(): void
+    {
+        $id = $this->publishedJob('owner-key-bytes', "WEBVTT\n\njob captions\n");
+        assign_placement($id, 'PY4E', 'intro');
+        assign_placement($id, 'PY4E', 'review');
+
+        save_placement_caption_track($id, 'PY4E', 'intro', 'en', "WEBVTT\n\nowner key captions\n");
+        $this->rememberPlacementCaptions('PY4E', 'intro');
+
+        $this->assertTrue(published_caption_text_matches($id, "WEBVTT\n\njob captions\n"));
+        $this->assertTrue(published_placement_caption_matches('PY4E', 'intro', "WEBVTT\n\nowner key captions\n"));
+        $this->assertFalse(playback_captions($id, 'PY4E', 'review')['own']);
+        $this->assertTrue(published_caption_text_matches($id, "WEBVTT\n\njob captions\n"));
+        $this->assertStringContainsString('/media/', playback_captions($id, 'PY4E', 'review')['tracks'][0]['href']);
+        $this->assertStringContainsString('?v=', playback_captions($id, 'PY4E', 'intro')['tracks'][0]['href']);
+    }
+
+    public function testDeletingAMissingInheritedTrackLeavesFallbackInPlace(): void
+    {
+        $id = $this->publishedJob('missing-track', "WEBVTT\n\njob captions\n");
+        assign_placement($id, 'OTHER', 'week_2');
+
+        try {
+            delete_placement_caption_track($id, 'OTHER', 'week_2', 'es');
+            $this->fail('A missing track was removed');
+        } catch (InvalidArgumentException $error) {
+            $this->assertSame('That caption track is not on this video', $error->getMessage());
+        }
+
+        $slot = placement_slot('OTHER', 'week_2');
+        $this->assertIsArray($slot);
+        $this->assertNull($slot['captions_update_at']);
+        $this->assertFalse(playback_captions($id, 'OTHER', 'week_2')['own']);
+        $this->assertFalse(is_dir(placement_caption_dir('OTHER', 'week_2')));
+    }
+
+    public function testRemovingTheLastOwnedTrackDoesNotRestoreTheJobCaptions(): void
+    {
+        $id = $this->publishedJob('empty-owned', "WEBVTT\n\njob captions\n");
+        assign_placement($id, 'OTHER', 'week_2');
+        save_placement_caption_track($id, 'OTHER', 'week_2', 'en', "WEBVTT\n\nother captions\n");
+        $this->rememberPlacementCaptions('OTHER', 'week_2');
+
+        delete_placement_caption_track($id, 'OTHER', 'week_2', 'en');
+
+        $playback = playback_captions($id, 'OTHER', 'week_2');
+        $this->assertTrue($playback['own']);
+        $this->assertSame([], $playback['tracks']);
+        $this->assertTrue(published_caption_text_matches($id, "WEBVTT\n\njob captions\n"));
+    }
+
+    public function testADryRunPreviewMatchesAKeyThatDoesNotExistYet(): void
+    {
+        $id = $this->publishedJob('preview-bytes', "WEBVTT\n\njob captions\n");
+        $same = $this->captionFile("WEBVTT\n\njob captions\n");
+        $changed = $this->captionFile("WEBVTT\n\nnew captions\n");
+
+        $this->assertSame('same', preview_prepared_placement_captions($id, 'OTHER', 'week_2', $same));
+        $this->assertSame('updated', preview_prepared_placement_captions($id, 'OTHER', 'week_2', $changed));
+        $this->assertNull(placement_slot('OTHER', 'week_2'));
+    }
+
+    public function testAStaleKeyIsRejected(): void
+    {
+        $id = $this->publishedJob('stale-key', "WEBVTT\n\njob captions\n");
+        assign_placement($id, 'PY4E', 'intro');
+
+        try {
+            caption_edit_key($id, 'PY4E', 'missing');
+            $this->fail('A stale key was accepted');
+        } catch (InvalidArgumentException $error) {
+            $this->assertSame('That key does not point at this video', $error->getMessage());
+        }
     }
 
     private function publishedJob(string $bytes, string $captions): string
@@ -149,6 +232,14 @@ class PlacementCaptionTest extends SchemaCase
         $this->assertNotFalse(file_put_contents($dir . '/captions.vtt', $captions));
         db()->prepare('UPDATE jobs SET captions_update_at=CURRENT_TIMESTAMP WHERE id=?')->execute([$id]);
         return $id;
+    }
+
+    private function rememberPlacementCaptions(string $collection, string $key): void
+    {
+        $dir = placement_caption_dir($collection, $key);
+        if (is_dir($dir)) {
+            $this->dirs[] = $dir;
+        }
     }
 
     private function captionFile(string $text): string

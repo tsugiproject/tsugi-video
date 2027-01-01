@@ -12,6 +12,13 @@ function cfg(): array
             throw new RuntimeException('Missing config.php; copy config.example.php');
         }
         $config = require $path;
+        if (isset($GLOBALS['video_test_paths']) && is_array($GLOBALS['video_test_paths'])) {
+            foreach ($GLOBALS['video_test_paths'] as $name => $value) {
+                if (is_string($name) && (is_string($value) || $value === null)) {
+                    $config['paths'][$name] = $value;
+                }
+            }
+        }
     }
     return $config;
 }
@@ -590,12 +597,13 @@ function public_request_is_view(): bool
 function public_request_is_playback(): bool
 {
     $path = request_path();
-    if (preg_match('~^/(?:watch|embed|media)(?:/|$)~', $path) === 1) {
+    if (preg_match('~^/(?:watch|embed|media|captions)(?:/|$)~', $path) === 1) {
         return true;
     }
     $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
     return $script === 'player.php' || str_ends_with($script, '/player.php')
         || $script === 'media.php' || str_ends_with($script, '/media.php')
+        || $script === 'placement-captions.php' || str_ends_with($script, '/placement-captions.php')
         || $script === 'playlist.php' || str_ends_with($script, '/playlist.php')
         || $script === 'catalog.php' || str_ends_with($script, '/catalog.php');
 }
@@ -3182,15 +3190,7 @@ function caption_href(string $path, ?string $updatedAt): string
 function placement_uses_own_captions(array $slot): bool
 {
     $updated = $slot['captions_update_at'] ?? null;
-    if (is_string($updated) && $updated !== '') {
-        return true;
-    }
-    $collection = (string) ($slot['collection'] ?? '');
-    $key = (string) ($slot['logical_key'] ?? '');
-    if ($collection === '' || $key === '') {
-        return false;
-    }
-    return caption_tracks_from_dir(placement_caption_dir($collection, $key)) !== [];
+    return is_string($updated) && $updated !== '';
 }
 
 /**
@@ -3259,10 +3259,12 @@ function write_caption_file(string $dir, string $file, string $text): void
     }
 }
 
-function copy_job_captions_to_placement(string $jobId, string $collection, string $key): void
+function copy_job_captions_to_dir(string $jobId, string $dest): void
 {
     $source = content_dir('media', $jobId);
-    $dest = placement_caption_dir($collection, $key);
+    if (!is_dir($dest) && !mkdir($dest, 0770, true) && !is_dir($dest)) {
+        throw new RuntimeException('Could not create the captions folder');
+    }
     foreach (caption_tracks($jobId) as $track) {
         $from = $source . '/' . $track['file'];
         if (!is_file($from)) {
@@ -3274,6 +3276,19 @@ function copy_job_captions_to_placement(string $jobId, string $collection, strin
         }
         write_caption_file($dest, $track['file'], $text);
     }
+}
+
+function remove_caption_dir(string $dir): void
+{
+    if (!is_dir($dir)) {
+        return;
+    }
+    foreach (glob($dir . '/*') ?: [] as $path) {
+        if (is_file($path)) {
+            unlink($path);
+        }
+    }
+    @rmdir($dir);
 }
 
 function note_placement_captions_updated(string $collection, string $key): void
@@ -3322,8 +3337,11 @@ function published_placement_caption_matches(string $collection, string $key, st
 }
 
 // First caption write for a key copies the job tracks, then this key owns them.
+// The copy is staged beside the published folder and renamed into place only
+// after every inherited track is written, so a failed copy leaves fallback intact.
 function claim_placement_captions(string $jobId, string $collection, string $key): void
 {
+    require_media_mount();
     $slot = placement_slot($collection, $key);
     if ($slot === null || (string) $slot['job_id'] !== $jobId) {
         throw new InvalidArgumentException('Not found');
@@ -3331,12 +3349,28 @@ function claim_placement_captions(string $jobId, string $collection, string $key
     if (placement_uses_own_captions($slot)) {
         return;
     }
-    require_media_mount();
     $media = realpath(content_dir('media', $jobId));
     if ($media === false || !is_dir($media)) {
         throw new InvalidArgumentException('Published video is missing');
     }
-    copy_job_captions_to_placement($jobId, $slot['collection'], $slot['logical_key']);
+    $dest = placement_caption_dir($slot['collection'], $slot['logical_key']);
+    $stage = $dest . '.claiming.' . bin2hex(random_bytes(8));
+    try {
+        copy_job_captions_to_dir($jobId, $stage);
+        if (is_dir($dest)) {
+            remove_caption_dir($dest);
+        }
+        $parent = dirname($dest);
+        if (!is_dir($parent) && !mkdir($parent, 0770, true) && !is_dir($parent)) {
+            throw new RuntimeException('Could not create the captions folder');
+        }
+        if (!rename($stage, $dest)) {
+            throw new RuntimeException('Could not publish captions');
+        }
+    } catch (Throwable $error) {
+        remove_caption_dir($stage);
+        throw $error;
+    }
     note_placement_captions_updated($slot['collection'], $slot['logical_key']);
 }
 
@@ -3354,6 +3388,7 @@ function save_placement_caption_track(string $jobId, string $collection, string 
     if ($slot === null || (string) $slot['job_id'] !== $jobId) {
         throw new InvalidArgumentException('Not found');
     }
+    require_media_mount();
     claim_placement_captions($jobId, $slot['collection'], $slot['logical_key']);
     $text = caption_vtt_text($contents);
     write_caption_file(placement_caption_dir($slot['collection'], $slot['logical_key']), caption_track_file($language), $text);
@@ -3368,6 +3403,14 @@ function delete_placement_caption_track(string $jobId, string $collection, strin
     if ($slot === null || (string) $slot['job_id'] !== $jobId) {
         throw new InvalidArgumentException('Not found');
     }
+    $file = caption_track_file($language);
+    $visible = placement_uses_own_captions($slot)
+        ? placement_caption_dir($slot['collection'], $slot['logical_key'])
+        : content_dir('media', $jobId);
+    if (!is_file($visible . '/' . $file)) {
+        throw new InvalidArgumentException('That caption track is not on this video');
+    }
+    require_media_mount();
     claim_placement_captions($jobId, $slot['collection'], $slot['logical_key']);
     $dir = realpath(placement_caption_dir($slot['collection'], $slot['logical_key']));
     $path = $dir === false ? false : realpath($dir . '/' . caption_track_file($language));
@@ -3461,6 +3504,28 @@ function sync_prepared_placement_captions(string $jobId, string $collection, str
     save_placement_caption_track($jobId, $slot['collection'], $slot['logical_key'], 'en', $file['raw']);
     store_placement_caption_sha256($slot['collection'], $slot['logical_key'], $hash);
     return 'updated';
+}
+
+// Dry-run has not created the key yet. A new key inherits the job captions, so
+// the preview compares the prepared file with the track that key would play.
+/**
+ * @return 'same'|'updated'
+ */
+function preview_prepared_placement_captions(string $jobId, string $collection, string $key, string $path): string
+{
+    $slot = placement_slot($collection, $key);
+    if (is_array($slot) && (string) $slot['job_id'] === $jobId) {
+        return sync_prepared_placement_captions($jobId, $collection, $key, $path, false);
+    }
+    $file = caption_file_bytes($path);
+    if ($file === null) {
+        throw new RuntimeException('Could not read prepared captions');
+    }
+    $text = caption_vtt_text($file['raw']);
+    if (is_array($slot) && placement_uses_own_captions($slot)) {
+        return published_placement_caption_matches($slot['collection'], $slot['logical_key'], $text) ? 'same' : 'updated';
+    }
+    return published_caption_text_matches($jobId, $text) ? 'same' : 'updated';
 }
 
 function caption_edit_key(string $jobId, string $collection, string $requested): string
