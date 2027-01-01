@@ -1,3 +1,8 @@
+function captionKeyQuery(j, collection){
+ if(!collection) return '';
+ const slots=(j.placements||[]).filter(slot=>!slot.pending && String(slot.collection||'').toLowerCase()===collection.toLowerCase());
+ return slots.length===1 ? '&key='+encodeURIComponent(slots[0].logical_key) : '';
+}
 function datesCell(j){
  const td=document.createElement('td');td.className='dates';
  for(const [label,value] of [['Uploaded',j.created_at],['Started',j.started_at],['Ended',j.finished_at]]){
@@ -348,7 +353,7 @@ async function refreshJobs(){
    const c=document.createElement('td');c.textContent=j.progress.toFixed(1)+'%';const bar=document.createElement('div');bar.className='progress';const fill=document.createElement('span');fill.style.width=j.progress+'%';bar.append(fill);c.append(bar);
    const whenCell=datesCell(j);
    const d=document.createElement('td');
-   if(j.status==='completed'){const watch=document.createElement('a');watch.href=j.watch_url;watch.target='_blank';watch.rel='noopener';watch.textContent='Watch';d.append(watch,' · ');const embed=document.createElement('a');embed.href=j.embed_url;embed.target='_blank';embed.rel='noopener';embed.textContent='Embed';const pair=document.createElement('span');pair.className='nowrap';pair.append(embed,copyEmbedButton(j.embed_url));d.append(pair,' · ');const caps=document.createElement('a');caps.href=api('/captions.php')+'?id='+encodeURIComponent(j.id)+kept;caps.textContent='Captions';d.append(caps,' · ');}
+   if(j.status==='completed'){const watch=document.createElement('a');watch.href=j.watch_url;watch.target='_blank';watch.rel='noopener';watch.textContent='Watch';d.append(watch,' · ');const embed=document.createElement('a');embed.href=j.embed_url;embed.target='_blank';embed.rel='noopener';embed.textContent='Embed';const pair=document.createElement('span');pair.className='nowrap';pair.append(embed,copyEmbedButton(j.embed_url));d.append(pair,' · ');const caps=document.createElement('a');caps.href=api('/captions.php')+'?id='+encodeURIComponent(j.id)+kept+captionKeyQuery(j,collection);caps.textContent='Captions';d.append(caps,' · ');}
    if(j.status==='failed'){const msg=document.createElement('small');msg.textContent=j.error||'Unknown error';d.append(msg);const retry=document.createElement('button');retry.textContent='Retry';retry.onclick=async()=>{const response=await fetch(api('/api/jobs/'+j.id+'/retry'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({collection:selectedCollection()})});if(!response.ok){const data=await response.json().catch(()=>({}));alert(data.error||'Retry failed');return;}refreshJobs()};d.append(retry,' ');}
    const details=document.createElement('a');details.href=api('/job.php')+'?id='+encodeURIComponent(j.id)+kept;details.textContent='Details';d.append(details,' · ');const log=document.createElement('a');log.href=api('/api/jobs/'+j.id+'/log');log.target='_blank';log.rel='noopener';log.textContent='Log';d.append(log);
    if(j.status!=='processing'){d.append(' · ');const del=document.createElement('button');del.textContent='Delete';del.dataset.delete=j.id;del.dataset.title=j.display_title||j.title;del.dataset.views=String(Number(j.views||0));del.dataset.lastViewed=j.last_viewed_at||'';d.append(del);}

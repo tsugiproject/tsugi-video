@@ -1,6 +1,6 @@
 # media.yaml
 
-Process media.yaml reads this file. Uploading a folder only stores it. The scan hashes each video the file names and queues a video that does not already have a job. A queued, processing, or failed job is left alone. A completed video is not encoded again. A captions file whose SHA-256 is not the one stored for that video is copied onto the published video when this collection owns the job.
+Process media.yaml reads this file. Uploading a folder only stores it. The scan hashes each video the file names and queues a video that does not already have a job. A queued, processing, or failed job is left alone. A completed video is not encoded again. A captions file whose SHA-256 is not the one stored for that key is copied onto the key. A key that has not published its own captions still plays the captions stored with the video.
 
 Put `media.yaml` next to the videos it names. A `media.yaml` one folder down is its own course. The scanner does not look deeper than that.
 
@@ -63,7 +63,7 @@ Prepared captions do not use the prompt or the rules. Those files are already fi
 
 ## Captions
 
-A WebVTT that mirrors the video is the caption track. `lesson-01/hello.mp4` uses `captions/lesson-01/hello.vtt`, next to the same `media.yaml`. Whisper is not run for that video. The job stores the SHA-256 of that file. Process media.yaml copies a changed file onto the published video and leaves the encode as it is, when this collection owns the job. The collection that creates the job owns it. Another collection can add its own key and cannot change the title, description, tags, or captions. The first time, when no hash is stored, a file whose text already matches the published track is recorded and not written again. After a hash is stored, a different hash is copied onto the video and the captions time is updated.
+A WebVTT that mirrors the video is the caption track. `lesson-01/hello.mp4` uses `captions/lesson-01/hello.vtt`, next to the same `media.yaml`. Whisper is not run for that video. The job stores the SHA-256 of that file, and so does the key being scanned. Process media.yaml copies a changed file onto that key and leaves the encode as it is. The collection that creates the job owns it. Another collection can add its own key and cannot change the title, description, or tags. It can publish captions for its own key. The first time, when no hash is stored, a file whose text already matches the track that key is playing is recorded and not written again. After a hash is stored, a different hash is copied onto the key and the captions time is updated. A key with no captions of its own keeps playing the captions stored with the video.
 
 A course that already stores that mirror under `whisper/vtt/` is read the same way. When both files exist, `captions/` is the one that is used. The vocabulary and replacement files stay beside that tree, in `whisper/`.
 

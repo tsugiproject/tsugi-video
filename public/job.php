@@ -52,6 +52,13 @@ $canDelete = $canChange || actor_is_super();
 $captionsQuery = ['id' => $id];
 if ($backCollection !== '') {
     $captionsQuery['collection'] = $backCollection;
+    try {
+        $captionKey = caption_edit_key($id, $backCollection, '');
+        if ($captionKey !== '') {
+            $captionsQuery['key'] = $captionKey;
+        }
+    } catch (InvalidArgumentException) {
+    }
 }
 $seconds = $job['duration'] === null ? null : (float) $job['duration'];
 $clock = '—';
@@ -154,7 +161,7 @@ if ($seconds !== null && $seconds > 0) {
         </table>
         <p class="actions">
             <?php if ($ready): ?>
-                <a href="<?= e(url_path('/captions.php') . '?' . http_build_query($captionsQuery, '', '&', PHP_QUERY_RFC3986)) ?>"><?= $canChange ? 'Manage Captions' : 'Captions' ?></a>
+                <a href="<?= e(url_path('/captions.php') . '?' . http_build_query($captionsQuery, '', '&', PHP_QUERY_RFC3986)) ?>"><?= ($backCollection !== '' && collection_caption_change_allowed($backCollection)) || $canChange ? 'Manage Captions' : 'Captions' ?></a>
                 ·
             <?php endif; ?>
             <?php if ($job['status'] === 'failed' && $canChange): ?>
