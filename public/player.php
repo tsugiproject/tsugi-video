@@ -38,9 +38,8 @@ $embed = ($_GET['embed'] ?? '') === '1';
 // The player script fixes the class when a browser omits the header.
 $embedStandalone = $embed && strcasecmp((string) ($_SERVER['HTTP_SEC_FETCH_DEST'] ?? ''), 'document') === 0;
 $hls = url_path(media_public_path($id) . '/index.m3u8');
-$tracks = caption_tracks($id);
-$captionUpdated = $job['captions_update_at'] ?? null;
-$captionUpdated = is_string($captionUpdated) && $captionUpdated !== '' ? $captionUpdated : null;
+$playbackCaptions = playback_captions($id, $keyedCollection, $keyedKey);
+$tracks = $playbackCaptions['tracks'];
 $defaultLanguage = null;
 foreach ($tracks as $track) {
     if ($track['language'] === 'en') {
@@ -105,7 +104,7 @@ foreach ($tracks as $track) {
         'name' => $track['label'],
         'encodingFormat' => 'text/vtt',
         'inLanguage' => $track['language'],
-        'contentUrl' => public_url(caption_media_path($id, $track['file'], $captionUpdated)),
+        'contentUrl' => public_url($track['href']),
     ];
 }
 if (count($captionObjects) === 1) {
@@ -146,7 +145,7 @@ header("Content-Security-Policy: default-src 'self'; script-src $scriptSrc; work
     <div class="video-stage">
     <video id="video" controls playsinline preload="metadata" data-hls="<?= e($hls) ?>"<?php if (!is_media_qa_request()): ?> data-view="<?= e(url_path('/watch/' . $id . '/view')) ?>"<?php endif; ?> crossorigin="anonymous">
         <?php foreach ($tracks as $track): ?>
-            <track kind="captions" src="<?= e(url_path(caption_media_path($id, $track['file'], $captionUpdated))) ?>" srclang="<?= e($track['language']) ?>" label="<?= e($track['label']) ?>"<?= $track['language'] === $defaultLanguage ? ' default' : '' ?>>
+            <track kind="captions" src="<?= e(url_path($track['href'])) ?>" srclang="<?= e($track['language']) ?>" label="<?= e($track['label']) ?>"<?= $track['language'] === $defaultLanguage ? ' default' : '' ?>>
         <?php endforeach; ?>
     </video>
     </div>
@@ -159,7 +158,7 @@ header("Content-Security-Policy: default-src 'self'; script-src $scriptSrc; work
             <?php if ($tracks !== []): ?>
                 <p class="player-captions">Captions:
                     <?php foreach ($tracks as $track): ?>
-                        <a href="<?= e(url_path(caption_media_path($id, $track['file'], $captionUpdated))) ?>" download="<?= e($track['file']) ?>"><?= e($track['label']) ?></a>
+                        <a href="<?= e(url_path($track['href'])) ?>" download="<?= e($track['file']) ?>"><?= e($track['label']) ?></a>
                     <?php endforeach; ?>
                 </p>
             <?php endif; ?>

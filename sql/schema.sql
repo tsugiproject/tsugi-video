@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS placements (
   logical_key VARCHAR(255) NOT NULL,
   job_id CHAR(64) NOT NULL,
   next_job_id CHAR(64) NULL,
+  -- Null until this key publishes its own captions. Until then the player
+  -- uses the job captions, so existing videos keep the tracks they already have.
+  caption_sha256 CHAR(64) NULL,
+  captions_update_at DATETIME NULL,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (collection, logical_key),
   KEY placements_job (job_id),

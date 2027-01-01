@@ -13,6 +13,14 @@ if (preg_match('~^/media/[a-f0-9]{2}/[a-f0-9]{2}/([a-f0-9]{64})/((?:[0-9]{2,4}/)
     return true;
 }
 
+if (preg_match('~^/captions/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)/(captions\.vtt|captions-[a-z]{2,3}\.vtt)$~', $uri, $matches)) {
+    $_GET['collection'] = $matches[1];
+    $_GET['key'] = $matches[2];
+    $_GET['file'] = $matches[3];
+    require __DIR__ . '/placement-captions.php';
+    return true;
+}
+
 if ($uri === '/') {
     require __DIR__ . '/index.php';
     return true;

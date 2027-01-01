@@ -30,11 +30,18 @@ function rememberLibrary(){
   }));
  }catch(e){}
 }
-function libraryHref(page, id){
+function libraryHref(page, id, key){
  const params=new URLSearchParams({id});
  const collection=libraryCollection();
  if(collection) params.set('collection', collection);
+ if(key) params.set('key', key);
  return api('/'+page+'?'+params.toString());
+}
+function libraryCaptionKey(j){
+ const collection=libraryCollection();
+ if(!collection) return '';
+ const slots=(j.placements||[]).filter(slot=>!slot.pending && String(slot.collection||'').toLowerCase()===collection.toLowerCase());
+ return slots.length===1 ? slots[0].logical_key : '';
 }
 function showLibraryCount(counts){
  const el=document.getElementById('library-count');
@@ -110,7 +117,7 @@ async function loadLibrary(){
     const watch=document.createElement('a');watch.href=j.watch_url;watch.target='_blank';watch.rel='noopener';watch.textContent='Watch';
     const embed=document.createElement('a');embed.href=j.embed_url;embed.target='_blank';embed.rel='noopener';embed.textContent='Embed';
     const pair=document.createElement('span');pair.className='nowrap';pair.append(embed,copyEmbedButton(j.embed_url));
-    const caps=document.createElement('a');caps.href=libraryHref('captions.php', j.id);caps.textContent='Captions';
+    const caps=document.createElement('a');caps.href=libraryHref('captions.php', j.id, libraryCaptionKey(j));caps.textContent='Captions';
     actions.append(watch,' · ',pair,' · ',caps,' · ');
    }
    const del=document.createElement('button');del.textContent='Delete';del.dataset.delete=j.id;del.dataset.title=j.display_title||j.title;del.dataset.views=String(Number(j.views||0));del.dataset.lastViewed=j.last_viewed_at||'';

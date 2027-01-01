@@ -225,7 +225,9 @@ try {
 
     if ($method === 'GET' && preg_match('~^/jobs/([a-f0-9]{64})/captions$~', $path, $matches)) {
         visible_job($matches[1]);
-        json_out(['tracks' => caption_tracks($matches[1])]);
+        $collection = trim((string) ($_GET['collection'] ?? ''));
+        $key = $collection === '' ? '' : caption_edit_key($matches[1], $collection, trim((string) ($_GET['key'] ?? '')));
+        json_out(['tracks' => playback_captions($matches[1], $collection, $key)['tracks']]);
     }
 
     if ($method === 'POST' && preg_match('~^/jobs/([a-f0-9]{64})/captions$~', $path, $matches)) {
@@ -248,7 +250,8 @@ try {
         $language = caption_language((string) ($_POST['language'] ?? 'en'));
         caption_vtt_text($contents);
         $collection = trim((string) ($_POST['collection'] ?? ''));
-        $track = with_job_lock(function () use ($matches, $language, $contents, $collection): array {
+        $requestedKey = trim((string) ($_POST['key'] ?? ''));
+        $saved = with_job_lock(function () use ($matches, $language, $contents, $collection, $requestedKey): array {
             $job = job_by_id($matches[1]);
             if ($job === null || !job_is_visible($job)) {
                 throw new InvalidArgumentException('Not found');
@@ -256,26 +259,47 @@ try {
             if ($job['status'] !== 'completed') {
                 throw new InvalidArgumentException('Captions can be added after the video is published');
             }
+            if ($collection !== '') {
+                require_collection($collection);
+                $key = caption_edit_key($matches[1], $collection, $requestedKey);
+                if ($key === '') {
+                    throw new InvalidArgumentException('Choose a key');
+                }
+                $track = save_placement_caption_track($matches[1], $collection, $key, $language, $contents);
+                return ['track' => $track, 'tracks' => playback_captions($matches[1], $collection, $key)['tracks']];
+            }
             require_job_editor($job, $collection);
-            return save_caption_track($matches[1], $language, $contents);
+            $track = save_caption_track($matches[1], $language, $contents);
+            return ['track' => $track, 'tracks' => playback_captions($matches[1])['tracks']];
         });
-        json_out(['track' => $track, 'tracks' => caption_tracks($matches[1])]);
+        json_out($saved);
     }
 
     if ($method === 'DELETE' && preg_match('~^/jobs/([a-f0-9]{64})/captions/([a-z]{2,3})$~', $path, $matches)) {
         check_csrf();
         visible_job($matches[1]);
         $collection = posted_collection();
-        with_job_lock(function () use ($matches, $collection): void {
+        $requestedKey = posted_key();
+        $tracks = with_job_lock(function () use ($matches, $collection, $requestedKey): array {
             $job = job_by_id($matches[1]);
             if ($job === null || !job_is_visible($job)) {
                 throw new InvalidArgumentException('Not found');
             }
+            if ($collection !== '') {
+                require_collection($collection);
+                $key = caption_edit_key($matches[1], $collection, $requestedKey);
+                if ($key === '') {
+                    throw new InvalidArgumentException('Choose a key');
+                }
+                delete_placement_caption_track($matches[1], $collection, $key, $matches[2]);
+                return playback_captions($matches[1], $collection, $key)['tracks'];
+            }
             require_job_editor($job, $collection);
             caption_track_target($matches[1], $matches[2]);
             delete_caption_track($matches[1], $matches[2]);
+            return playback_captions($matches[1])['tracks'];
         });
-        json_out(['deleted' => $matches[2], 'tracks' => caption_tracks($matches[1])]);
+        json_out(['deleted' => $matches[2], 'tracks' => $tracks]);
     }
 
     if ($method === 'GET' && preg_match('~^/jobs/([a-f0-9]{64})/log$~', $path, $matches)) {
@@ -431,6 +455,25 @@ try {
     fail($error->getMessage(), 500);
 }
 
+/**
+ * @return array<mixed>
+ */
+function posted_json_body(): array
+{
+    static $data = null;
+    if (is_array($data)) {
+        return $data;
+    }
+    $raw = file_get_contents('php://input');
+    if (!is_string($raw) || trim($raw) === '') {
+        $data = [];
+        return $data;
+    }
+    $decoded = json_decode($raw, true);
+    $data = is_array($decoded) ? $decoded : [];
+    return $data;
+}
+
 function posted_collection(): string
 {
     $posted = trim((string) ($_POST['collection'] ?? ''));
@@ -441,15 +484,20 @@ function posted_collection(): string
     if ($query !== '') {
         return $query;
     }
-    $raw = file_get_contents('php://input');
-    if (!is_string($raw) || trim($raw) === '') {
-        return '';
+    return trim((string) (posted_json_body()['collection'] ?? ''));
+}
+
+function posted_key(): string
+{
+    $posted = trim((string) ($_POST['key'] ?? ''));
+    if ($posted !== '') {
+        return $posted;
     }
-    $data = json_decode($raw, true);
-    if (!is_array($data)) {
-        return '';
+    $query = trim((string) ($_GET['key'] ?? ''));
+    if ($query !== '') {
+        return $query;
     }
-    return trim((string) ($data['collection'] ?? ''));
+    return trim((string) (posted_json_body()['key'] ?? ''));
 }
 
 function visible_job(string $id): array

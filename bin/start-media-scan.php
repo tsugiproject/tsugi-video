@@ -111,10 +111,10 @@ for that video. whisper/vtt is also read. Whisper is not run for it. The
 dashboard passes the selected collection folder.
 
 A completed video is not encoded again. The scan keeps the SHA-256 of that
-captions file. When the file changes, the owning collection's new captions
-are copied onto the published video. Another collection can add its own key
-and cannot change the video. The log says when that key is added, or when it
-already points at the existing video, and that the captions were left alone.
+captions file on the key being scanned. When the file changes, those captions
+are copied onto that key and the video is not encoded again. A key that has
+not published its own captions still plays the captions stored with the video.
+Another collection can add its own key and cannot change the video itself.
 The collection that created the job keeps it.
 
 A run only reports what it would queue or which captions it would copy.
@@ -826,7 +826,7 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                 if ($status !== 'queued' && $status !== 'processing' && $status !== 'completed') {
                     return;
                 }
-                if ($mayUpdate && $status === 'completed' && $caption !== null && $captionHash !== null) {
+                if ($status === 'completed' && $caption !== null && $captionHash !== null && ($mayUpdate || $assign)) {
                     try {
                         $prepared = caption_file_bytes($caption);
                         if ($prepared === null) {
@@ -871,20 +871,28 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
                 if (!$saidKey) {
                     $noteOwner();
                 }
-                if ($status === 'completed' && $caption !== null && $captionHash !== null && !$mayUpdate) {
-                    $totals['captions_left']++;
-                    $who = ($owner === null || $owner === '') ? 'no owner' : 'owned by ' . $owner;
-                    $storedCaption = job_caption_sha256($existing);
-                    if ($storedCaption !== null && $storedCaption !== $captionHash) {
-                        out('captions left alone  hash differs  ' . $who . '  ' . $relative);
-                    } else {
-                        out('captions left alone  ' . $who . '  ' . $relative);
-                    }
-                }
-                if ($status === 'completed' && $caption !== null && $captionHash !== null && $mayUpdate) {
+                if ($status === 'completed' && $caption !== null && $captionHash !== null) {
                     $captionAction = '';
                     try {
-                        $captionAction = sync_prepared_captions($hash, $caption, job_caption_sha256($existing), !$dry);
+                        if ($assign) {
+                            $slot = placement_slot($collection, $key);
+                            if (is_array($slot) && (string) $slot['job_id'] === $hash) {
+                                $captionAction = sync_prepared_placement_captions($hash, $collection, $key, $caption, !$dry);
+                            } elseif ($dry) {
+                                $captionAction = preview_prepared_placement_captions($hash, $collection, $key, $caption);
+                            }
+                        } elseif ($mayUpdate) {
+                            $captionAction = sync_prepared_captions($hash, $caption, job_caption_sha256($existing), !$dry);
+                        } else {
+                            $totals['captions_left']++;
+                            $who = ($owner === null || $owner === '') ? 'no owner' : 'owned by ' . $owner;
+                            $storedCaption = job_caption_sha256($existing);
+                            if ($storedCaption !== null && $storedCaption !== $captionHash) {
+                                out('captions left alone  hash differs  ' . $who . '  ' . $relative);
+                            } else {
+                                out('captions left alone  ' . $who . '  ' . $relative);
+                            }
+                        }
                     } catch (InvalidArgumentException | RuntimeException $error) {
                         out('WARN  captions ' . $relative . ' ' . $error->getMessage());
                     }
@@ -952,14 +960,37 @@ function ingest_catalog(string $inbox, string $catalog, bool $dry, int $limit, a
         if (!$saidKey && $keptOwner !== null && !$keptMayUpdate) {
             out('owned by ' . $keptOwner . '  ' . $relative);
         }
-        if ((string) $job['status'] === 'completed' && $caption !== null && $captionHash !== null && !$keptMayUpdate) {
-            $totals['captions_left']++;
-            $who = ($keptOwner === null || $keptOwner === '') ? 'no owner' : 'owned by ' . $keptOwner;
-            $storedCaption = job_caption_sha256($job);
-            if ($storedCaption !== null && $storedCaption !== $captionHash) {
-                out('captions left alone  hash differs  ' . $who . '  ' . $relative);
-            } else {
-                out('captions left alone  ' . $who . '  ' . $relative);
+        if ((string) $job['status'] === 'completed' && $caption !== null && $captionHash !== null) {
+            $captionAction = '';
+            try {
+                if ($moved !== null) {
+                    $captionAction = sync_prepared_placement_captions(
+                        (string) $job['id'],
+                        (string) $moved['collection'],
+                        (string) $moved['logical_key'],
+                        $caption,
+                        true
+                    );
+                } elseif ($keptMayUpdate) {
+                    $captionAction = sync_prepared_captions((string) $job['id'], $caption, job_caption_sha256($job), true);
+                } elseif ($captionAction === '') {
+                    $totals['captions_left']++;
+                    $who = ($keptOwner === null || $keptOwner === '') ? 'no owner' : 'owned by ' . $keptOwner;
+                    $storedCaption = job_caption_sha256($job);
+                    if ($storedCaption !== null && $storedCaption !== $captionHash) {
+                        out('captions left alone  hash differs  ' . $who . '  ' . $relative);
+                    } else {
+                        out('captions left alone  ' . $who . '  ' . $relative);
+                    }
+                }
+            } catch (InvalidArgumentException | RuntimeException $error) {
+                out('WARN  captions ' . $relative . ' ' . $error->getMessage());
+            }
+            if ($captionAction === 'updated') {
+                $totals['captions_copied']++;
+                out('copy captions  ' . $relative);
+            } elseif ($captionAction === 'same') {
+                $totals['captions_same']++;
             }
         }
     }

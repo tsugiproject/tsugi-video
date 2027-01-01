@@ -36,7 +36,7 @@ function paint(tracks) {
     file.className = 'nowrap';
     file.append(track.file + ' ');
     const link = document.createElement('a');
-    link.href = api('/media/' + window.CAPTION_JOB.slice(0, 2) + '/' + window.CAPTION_JOB.slice(2, 4) + '/' + window.CAPTION_JOB + '/' + track.file);
+    link.href = track.href ? api(track.href) : api('/media/' + window.CAPTION_JOB.slice(0, 2) + '/' + window.CAPTION_JOB.slice(2, 4) + '/' + window.CAPTION_JOB + '/' + track.file);
     link.download = track.file;
     link.textContent = 'Download';
     file.append(link);
@@ -58,6 +58,7 @@ form.addEventListener('submit', async (event) => {
   const body = new FormData();
   body.set('language', form.language.value.trim().toLowerCase());
   body.set('collection', window.CAPTION_COLLECTION || '');
+  body.set('key', window.CAPTION_KEY || '');
   body.set('file', fileInput.files[0]);
   try {
     const response = await fetch(api('/api/jobs/' + window.CAPTION_JOB + '/captions'), { method: 'POST', body });
@@ -84,7 +85,7 @@ document.querySelector('main').addEventListener('click', async (event) => {
     const response = await fetch(api('/api/jobs/' + window.CAPTION_JOB + '/captions/' + button.dataset.remove), {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ collection: window.CAPTION_COLLECTION || '' }),
+      body: JSON.stringify({ collection: window.CAPTION_COLLECTION || '', key: window.CAPTION_KEY || '' }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Remove failed');

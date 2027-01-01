@@ -12,6 +12,13 @@ function cfg(): array
             throw new RuntimeException('Missing config.php; copy config.example.php');
         }
         $config = require $path;
+        if (isset($GLOBALS['video_test_paths']) && is_array($GLOBALS['video_test_paths'])) {
+            foreach ($GLOBALS['video_test_paths'] as $name => $value) {
+                if (is_string($name) && (is_string($value) || $value === null)) {
+                    $config['paths'][$name] = $value;
+                }
+            }
+        }
     }
     return $config;
 }
@@ -435,6 +442,16 @@ function ensure_placement_columns(PDO $pdo): void
              FOREIGN KEY (next_job_id) REFERENCES jobs (id) ON DELETE SET NULL'
         );
     }
+    $names = [];
+    foreach ($pdo->query('SHOW COLUMNS FROM placements') as $column) {
+        $names[$column['Field']] = true;
+    }
+    if (!isset($names['caption_sha256'])) {
+        $pdo->exec('ALTER TABLE placements ADD COLUMN caption_sha256 CHAR(64) NULL AFTER next_job_id');
+    }
+    if (!isset($names['captions_update_at'])) {
+        $pdo->exec('ALTER TABLE placements ADD COLUMN captions_update_at DATETIME NULL AFTER caption_sha256');
+    }
 }
 
 // The owner row is created with the collection. This fills it for collections that
@@ -580,12 +597,13 @@ function public_request_is_view(): bool
 function public_request_is_playback(): bool
 {
     $path = request_path();
-    if (preg_match('~^/(?:watch|embed|media)(?:/|$)~', $path) === 1) {
+    if (preg_match('~^/(?:watch|embed|media|captions)(?:/|$)~', $path) === 1) {
         return true;
     }
     $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
     return $script === 'player.php' || str_ends_with($script, '/player.php')
         || $script === 'media.php' || str_ends_with($script, '/media.php')
+        || $script === 'placement-captions.php' || str_ends_with($script, '/placement-captions.php')
         || $script === 'playlist.php' || str_ends_with($script, '/playlist.php')
         || $script === 'catalog.php' || str_ends_with($script, '/catalog.php');
 }
@@ -1831,7 +1849,7 @@ function db_atomic(callable $work): mixed
 }
 
 /**
- * @return array{collection:string,logical_key:string,job_id:string,next_job_id:?string}|null
+ * @return array{collection:string,logical_key:string,job_id:string,next_job_id:?string,caption_sha256:?string,captions_update_at:?string}|null
  */
 function placement_slot(string $collection, string $key): ?array
 {
@@ -1841,18 +1859,21 @@ function placement_slot(string $collection, string $key): ?array
     } catch (InvalidArgumentException) {
         return null;
     }
-    $statement = db()->prepare('SELECT collection, logical_key, job_id, next_job_id FROM placements WHERE collection = ? AND logical_key = ?');
+    $statement = db()->prepare('SELECT collection, logical_key, job_id, next_job_id, caption_sha256, captions_update_at FROM placements WHERE collection = ? AND logical_key = ?');
     $statement->execute([$collection, $key]);
     $row = $statement->fetch();
     if (!is_array($row) || !is_string($row['job_id'] ?? null)) {
         return null;
     }
     $next = $row['next_job_id'] ?? null;
+    $updated = $row['captions_update_at'] ?? null;
     return [
         'collection' => (string) $row['collection'],
         'logical_key' => (string) $row['logical_key'],
         'job_id' => $row['job_id'],
         'next_job_id' => is_string($next) && $next !== '' ? $next : null,
+        'caption_sha256' => is_string($row['caption_sha256'] ?? null) ? $row['caption_sha256'] : null,
+        'captions_update_at' => is_string($updated) && $updated !== '' ? $updated : null,
     ];
 }
 
@@ -1970,6 +1991,13 @@ function release_job_placements(string $jobId): void
     $clearNext->execute([$jobId]);
     $handOff = db()->prepare('UPDATE placements SET job_id = next_job_id, next_job_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND next_job_id IS NOT NULL');
     $handOff->execute([$jobId]);
+    $gone = db()->prepare('SELECT collection, logical_key FROM placements WHERE job_id = ?');
+    $gone->execute([$jobId]);
+    foreach ($gone->fetchAll() as $row) {
+        if (is_array($row) && is_string($row['collection'] ?? null) && is_string($row['logical_key'] ?? null)) {
+            remove_placement_caption_dir((string) $row['collection'], (string) $row['logical_key']);
+        }
+    }
     $drop = db()->prepare('DELETE FROM placements WHERE job_id = ?');
     $drop->execute([$jobId]);
 }
@@ -2665,7 +2693,14 @@ function caption_tracks(string $id): array
     if (!is_content_id($id)) {
         return [];
     }
-    $dir = content_dir('media', $id);
+    return caption_tracks_from_dir(content_dir('media', $id));
+}
+
+/**
+ * @return list<array{language:string,label:string,file:string}>
+ */
+function caption_tracks_from_dir(string $dir): array
+{
     if (!is_dir($dir)) {
         return [];
     }
@@ -3123,6 +3158,399 @@ function delete_caption_track(string $id, string $language): void
         throw new RuntimeException('Could not remove captions');
     }
     note_captions_updated($id);
+}
+
+function placement_caption_dir(string $collection, string $key): string
+{
+    $collection = placement_token($collection);
+    $key = placement_token($key);
+    return rtrim(pathof('storage'), '/') . '/placement-captions/' . $collection . '/' . $key;
+}
+
+function placement_caption_public_path(string $collection, string $key, string $file): string
+{
+    return '/captions/' . rawurlencode($collection) . '/' . rawurlencode($key) . '/' . $file;
+}
+
+function caption_href(string $path, ?string $updatedAt): string
+{
+    if ($updatedAt === null || $updatedAt === '') {
+        return $path;
+    }
+    $stamp = preg_replace('/\D+/', '', $updatedAt);
+    if (!is_string($stamp) || $stamp === '') {
+        return $path;
+    }
+    return $path . '?v=' . $stamp;
+}
+
+/**
+ * @param array{collection?:mixed,logical_key?:mixed,captions_update_at?:mixed} $slot
+ */
+function placement_uses_own_captions(array $slot): bool
+{
+    $updated = $slot['captions_update_at'] ?? null;
+    return is_string($updated) && $updated !== '';
+}
+
+/**
+ * @param list<array{language:string,label:string,file:string}> $tracks
+ * @return list<array{language:string,label:string,file:string,href:string}>
+ */
+function caption_tracks_with_href(array $tracks, string $basePath, ?string $updatedAt): array
+{
+    $listed = [];
+    foreach ($tracks as $track) {
+        $track['href'] = caption_href($basePath . '/' . $track['file'], $updatedAt);
+        $listed[] = $track;
+    }
+    return $listed;
+}
+
+// A collection watch URL uses this key's captions when the key has published
+// its own. Until then it uses the job captions, so a video already in
+// production keeps the tracks it has.
+/**
+ * @return array{tracks:list<array{language:string,label:string,file:string,href:string}>,updated_at:?string,own:bool}
+ */
+function playback_captions(string $jobId, string $collection = '', string $key = ''): array
+{
+    $job = is_content_id($jobId) ? job_by_id($jobId) : null;
+    $jobUpdated = is_array($job) && is_string($job['captions_update_at'] ?? null) && $job['captions_update_at'] !== ''
+        ? $job['captions_update_at']
+        : null;
+    if ($collection !== '' && $key !== '') {
+        $slot = placement_slot($collection, $key);
+        if (is_array($slot) && (string) $slot['job_id'] === $jobId && placement_uses_own_captions($slot)) {
+            $updated = $slot['captions_update_at'];
+            $base = '/captions/' . rawurlencode($slot['collection']) . '/' . rawurlencode($slot['logical_key']);
+            return [
+                'tracks' => caption_tracks_with_href(
+                    caption_tracks_from_dir(placement_caption_dir($slot['collection'], $slot['logical_key'])),
+                    $base,
+                    $updated
+                ),
+                'updated_at' => $updated,
+                'own' => true,
+            ];
+        }
+    }
+    return [
+        'tracks' => caption_tracks_with_href(caption_tracks($jobId), media_public_path($jobId), $jobUpdated),
+        'updated_at' => $jobUpdated,
+        'own' => false,
+    ];
+}
+
+function write_caption_file(string $dir, string $file, string $text): void
+{
+    if (!is_dir($dir) && !mkdir($dir, 0770, true) && !is_dir($dir)) {
+        throw new RuntimeException('Could not create the captions folder');
+    }
+    $target = $dir . '/' . $file;
+    $partial = $target . '.' . bin2hex(random_bytes(8)) . '.partial';
+    if (file_put_contents($partial, $text) === false) {
+        @unlink($partial);
+        throw new RuntimeException('Could not write captions');
+    }
+    if (!rename($partial, $target)) {
+        @unlink($partial);
+        throw new RuntimeException('Could not publish captions');
+    }
+}
+
+function copy_job_captions_to_dir(string $jobId, string $dest): void
+{
+    $source = content_dir('media', $jobId);
+    if (!is_dir($dest) && !mkdir($dest, 0770, true) && !is_dir($dest)) {
+        throw new RuntimeException('Could not create the captions folder');
+    }
+    foreach (caption_tracks($jobId) as $track) {
+        $from = $source . '/' . $track['file'];
+        if (!is_file($from)) {
+            continue;
+        }
+        $text = file_get_contents($from);
+        if (!is_string($text)) {
+            throw new RuntimeException('Could not read captions');
+        }
+        write_caption_file($dest, $track['file'], $text);
+    }
+}
+
+function remove_caption_dir(string $dir): void
+{
+    if (!is_dir($dir)) {
+        return;
+    }
+    foreach (glob($dir . '/*') ?: [] as $path) {
+        if (is_file($path)) {
+            unlink($path);
+        }
+    }
+    @rmdir($dir);
+}
+
+function note_placement_captions_updated(string $collection, string $key): void
+{
+    $statement = db()->prepare(
+        'UPDATE placements SET captions_update_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE collection=? AND logical_key=?'
+    );
+    $statement->execute([$collection, $key]);
+}
+
+function store_placement_caption_sha256(string $collection, string $key, string $hash): void
+{
+    if (!preg_match('/^[a-f0-9]{64}$/', $hash)) {
+        throw new InvalidArgumentException('Invalid caption hash');
+    }
+    $statement = db()->prepare(
+        'UPDATE placements SET caption_sha256=?, updated_at=CURRENT_TIMESTAMP WHERE collection=? AND logical_key=?'
+    );
+    $statement->execute([$hash, $collection, $key]);
+}
+
+/**
+ * @param array<string, mixed> $slot
+ */
+function placement_caption_sha256(array $slot): ?string
+{
+    $hash = $slot['caption_sha256'] ?? null;
+    if (!is_string($hash)) {
+        return null;
+    }
+    $hash = strtolower(trim($hash));
+    if (!preg_match('/^[a-f0-9]{64}$/', $hash)) {
+        return null;
+    }
+    return $hash;
+}
+
+function published_placement_caption_matches(string $collection, string $key, string $text): bool
+{
+    $path = placement_caption_dir($collection, $key) . '/' . caption_track_file('en');
+    if (!is_file($path)) {
+        return false;
+    }
+    $have = file_get_contents($path);
+    return is_string($have) && $have === $text;
+}
+
+// First caption write for a key copies the job tracks, then this key owns them.
+// The copy is staged beside the published folder and renamed into place only
+// after every inherited track is written, so a failed copy leaves fallback intact.
+function claim_placement_captions(string $jobId, string $collection, string $key): void
+{
+    require_media_mount();
+    $slot = placement_slot($collection, $key);
+    if ($slot === null || (string) $slot['job_id'] !== $jobId) {
+        throw new InvalidArgumentException('Not found');
+    }
+    if (placement_uses_own_captions($slot)) {
+        return;
+    }
+    $media = realpath(content_dir('media', $jobId));
+    if ($media === false || !is_dir($media)) {
+        throw new InvalidArgumentException('Published video is missing');
+    }
+    $dest = placement_caption_dir($slot['collection'], $slot['logical_key']);
+    $stage = $dest . '.claiming.' . bin2hex(random_bytes(8));
+    try {
+        copy_job_captions_to_dir($jobId, $stage);
+        if (is_dir($dest)) {
+            remove_caption_dir($dest);
+        }
+        $parent = dirname($dest);
+        if (!is_dir($parent) && !mkdir($parent, 0770, true) && !is_dir($parent)) {
+            throw new RuntimeException('Could not create the captions folder');
+        }
+        if (!rename($stage, $dest)) {
+            throw new RuntimeException('Could not publish captions');
+        }
+    } catch (Throwable $error) {
+        remove_caption_dir($stage);
+        throw $error;
+    }
+    note_placement_captions_updated($slot['collection'], $slot['logical_key']);
+}
+
+/**
+ * @return array{language:string,label:string,file:string}
+ */
+function save_placement_caption_track(string $jobId, string $collection, string $key, string $language, string $contents): array
+{
+    $language = caption_language($language);
+    $job = job_by_id($jobId);
+    if (!$job || $job['status'] !== 'completed') {
+        throw new InvalidArgumentException('Captions can be added after the video is published');
+    }
+    $slot = placement_slot($collection, $key);
+    if ($slot === null || (string) $slot['job_id'] !== $jobId) {
+        throw new InvalidArgumentException('Not found');
+    }
+    require_media_mount();
+    claim_placement_captions($jobId, $slot['collection'], $slot['logical_key']);
+    $text = caption_vtt_text($contents);
+    write_caption_file(placement_caption_dir($slot['collection'], $slot['logical_key']), caption_track_file($language), $text);
+    note_placement_captions_updated($slot['collection'], $slot['logical_key']);
+    return caption_track_info($language);
+}
+
+function delete_placement_caption_track(string $jobId, string $collection, string $key, string $language): void
+{
+    $language = caption_language($language);
+    $slot = placement_slot($collection, $key);
+    if ($slot === null || (string) $slot['job_id'] !== $jobId) {
+        throw new InvalidArgumentException('Not found');
+    }
+    $file = caption_track_file($language);
+    $visible = placement_uses_own_captions($slot)
+        ? placement_caption_dir($slot['collection'], $slot['logical_key'])
+        : content_dir('media', $jobId);
+    if (!is_file($visible . '/' . $file)) {
+        throw new InvalidArgumentException('That caption track is not on this video');
+    }
+    require_media_mount();
+    claim_placement_captions($jobId, $slot['collection'], $slot['logical_key']);
+    $dir = realpath(placement_caption_dir($slot['collection'], $slot['logical_key']));
+    $path = $dir === false ? false : realpath($dir . '/' . caption_track_file($language));
+    if ($dir === false || $path === false || !is_file($path) || !str_starts_with($path, $dir . '/')) {
+        throw new InvalidArgumentException('That caption track is not on this video');
+    }
+    if (!unlink($path)) {
+        throw new RuntimeException('Could not remove captions');
+    }
+    note_placement_captions_updated($slot['collection'], $slot['logical_key']);
+}
+
+function remove_placement_caption_dir(string $collection, string $key): void
+{
+    try {
+        $dir = placement_caption_dir($collection, $key);
+    } catch (InvalidArgumentException) {
+        return;
+    }
+    if (!is_dir($dir)) {
+        return;
+    }
+    foreach (glob($dir . '/*') ?: [] as $path) {
+        if (is_file($path)) {
+            unlink($path);
+        }
+    }
+    @rmdir($dir);
+    $parent = dirname($dir);
+    if (is_dir($parent) && (glob($parent . '/*') ?: []) === []) {
+        @rmdir($parent);
+    }
+}
+
+function collection_caption_change_allowed(string $collection): bool
+{
+    if ($collection === '') {
+        return false;
+    }
+    try {
+        require_collection($collection);
+        return true;
+    } catch (InvalidArgumentException) {
+        return false;
+    }
+}
+
+// A prepared caption belongs to the key being scanned. A key that has not
+// published its own captions yet keeps using the job tracks when this file
+// already matches them.
+/**
+ * @return 'same'|'updated'
+ */
+function sync_prepared_placement_captions(string $jobId, string $collection, string $key, string $path, bool $apply): string
+{
+    $slot = placement_slot($collection, $key);
+    if ($slot === null || (string) $slot['job_id'] !== $jobId) {
+        throw new InvalidArgumentException('Not found');
+    }
+    $file = caption_file_bytes($path);
+    if ($file === null) {
+        throw new RuntimeException('Could not read prepared captions');
+    }
+    $hash = $file['sha256'];
+    $text = caption_vtt_text($file['raw']);
+    $stored = placement_caption_sha256($slot) ?? '';
+    $own = placement_uses_own_captions($slot);
+    $media = content_dir('media', $jobId);
+    if ($stored === $hash && !$apply && !is_dir($media) && !$own) {
+        return 'same';
+    }
+    if ($own) {
+        if ($stored === $hash && published_placement_caption_matches($slot['collection'], $slot['logical_key'], $text)) {
+            return 'same';
+        }
+        if ($stored === '' && published_placement_caption_matches($slot['collection'], $slot['logical_key'], $text)) {
+            if ($apply) {
+                store_placement_caption_sha256($slot['collection'], $slot['logical_key'], $hash);
+            }
+            return 'same';
+        }
+    } elseif (published_caption_text_matches($jobId, $text)) {
+        if ($apply && $stored !== $hash) {
+            store_placement_caption_sha256($slot['collection'], $slot['logical_key'], $hash);
+        }
+        return 'same';
+    }
+    if (!$apply) {
+        return 'updated';
+    }
+    save_placement_caption_track($jobId, $slot['collection'], $slot['logical_key'], 'en', $file['raw']);
+    store_placement_caption_sha256($slot['collection'], $slot['logical_key'], $hash);
+    return 'updated';
+}
+
+// Dry-run has not created the key yet. A new key inherits the job captions, so
+// the preview compares the prepared file with the track that key would play.
+/**
+ * @return 'same'|'updated'
+ */
+function preview_prepared_placement_captions(string $jobId, string $collection, string $key, string $path): string
+{
+    $slot = placement_slot($collection, $key);
+    if (is_array($slot) && (string) $slot['job_id'] === $jobId) {
+        return sync_prepared_placement_captions($jobId, $collection, $key, $path, false);
+    }
+    $file = caption_file_bytes($path);
+    if ($file === null) {
+        throw new RuntimeException('Could not read prepared captions');
+    }
+    $text = caption_vtt_text($file['raw']);
+    if (is_array($slot) && placement_uses_own_captions($slot)) {
+        return published_placement_caption_matches($slot['collection'], $slot['logical_key'], $text) ? 'same' : 'updated';
+    }
+    return published_caption_text_matches($jobId, $text) ? 'same' : 'updated';
+}
+
+function caption_edit_key(string $jobId, string $collection, string $requested): string
+{
+    if ($collection === '') {
+        return '';
+    }
+    $keys = [];
+    $statement = db()->prepare('SELECT logical_key FROM placements WHERE collection = ? AND job_id = ? ORDER BY logical_key');
+    $statement->execute([$collection, $jobId]);
+    foreach ($statement->fetchAll() as $row) {
+        if (is_array($row) && is_string($row['logical_key'] ?? null) && $row['logical_key'] !== '') {
+            $keys[] = $row['logical_key'];
+        }
+    }
+    if ($requested !== '') {
+        $want = canonical_key($collection, $requested);
+        foreach ($keys as $key) {
+            if (strcasecmp($key, $want) === 0) {
+                return $key;
+            }
+        }
+        throw new InvalidArgumentException('That key does not point at this video');
+    }
+    return count($keys) === 1 ? $keys[0] : '';
 }
 
 /**

@@ -20,3 +20,4 @@ RewriteRule ^watch/([A-Za-z0-9][A-Za-z0-9._-]*)/catalog\.json$ catalog.php?colle
 RewriteRule ^watch/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)$ player.php?collection=$1&key=$2 [L,QSA]
 RewriteRule ^embed/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)$ player.php?collection=$1&key=$2&embed=1 [L,QSA]
 RewriteRule ^media/[a-f0-9]{2}/[a-f0-9]{2}/([a-f0-9]{64})/((?:[0-9]{2,4}/)?(?:index\.m3u8|segment[0-9]{5}\.ts)|captions\.vtt|captions-[a-z]{2,3}\.vtt)$ media.php?id=$1&file=$2 [L,QSA,B]
+RewriteRule ^captions/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)/(captions\.vtt|captions-[a-z]{2,3}\.vtt)$ placement-captions.php?collection=$1&key=$2&file=$3 [L,QSA]
